@@ -1,0 +1,217 @@
+import Foundation
+import MarkodeCore
+import Observation
+
+nonisolated struct Notice: Equatable, Sendable {
+    var text: String
+    var isError: Bool
+}
+
+@Observable
+final class AppModel {
+    let store: FragmentStore
+    let preferences: Preferences
+    let delivery: DeliveryCoordinator
+
+    private let hotkeyCenter = HotkeyCenter()
+    private var statusItem: StatusItemController?
+    private var floatingButton: FloatingButtonController?
+    private var tray: TrayController?
+    private var settings: SettingsController?
+    private var overlay: OverlayController?
+
+    var snapshot: PoolSnapshot = .empty
+    var tivano: TivanoAvailability = .unknown
+    var notice: Notice?
+    var lastBundle: ExportedBundle?
+    var isMarking: Bool = false
+    var hotkeyRegistrationFailed: Bool = false
+    var isSending: Bool = false
+
+    var stagedCount: Int {
+        snapshot.fragments(withStatus: .staged).count
+    }
+
+    var deliveredCount: Int {
+        snapshot.fragments(withStatus: .delivered).count
+    }
+
+    init(store: FragmentStore, preferences: Preferences) {
+        self.store = store
+        self.preferences = preferences
+        self.delivery = DeliveryCoordinator(store: store, preferences: preferences)
+    }
+
+    func start() {
+        statusItem = StatusItemController(model: self)
+        floatingButton = FloatingButtonController(model: self)
+        tray = TrayController(model: self)
+        settings = SettingsController(model: self)
+        overlay = OverlayController(model: self)
+        applyEntryPreferences()
+        Task {
+            await reload()
+        }
+    }
+
+    func applyEntryPreferences() {
+        hotkeyCenter.unregister()
+        if preferences.hotkeyEnabled {
+            let registered = hotkeyCenter.register(preferences.hotkey) { [weak self] in
+                self?.startMarking()
+            }
+            hotkeyRegistrationFailed = !registered
+        } else {
+            hotkeyRegistrationFailed = false
+        }
+
+        if preferences.floatingButtonEnabled {
+            floatingButton?.show()
+        } else {
+            floatingButton?.hide()
+        }
+    }
+
+    func reload() async {
+        snapshot = await store.snapshot()
+    }
+
+    func startMarking() {
+        guard !isMarking else { return }
+
+        guard ScreenRecordingPermission.isGranted else {
+            _ = ScreenRecordingPermission.request()
+            notice = Notice(
+                text: String(localized: "Grant Screen Recording access in System Settings to mark the screen."),
+                isError: true
+            )
+            openSettings()
+            return
+        }
+
+        isMarking = true
+        Task {
+            do {
+                let frame = try await ScreenCapturer.freezeDisplayUnderMouse()
+                overlay?.present(frame)
+            } catch {
+                isMarking = false
+                notice = Notice(text: error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    func commitFragment(in frame: FrozenFrame, rect: PixelRect, note: String) async throws -> Fragment {
+        let window = frame.session.window(containing: rect)
+        let container = window?.frame ?? PixelRect(size: frame.session.frameSize)
+        let region = RegionHint.locate(rect, in: container)
+        let padding = Int((12.0 * frame.session.scale).rounded())
+
+        let image = frame.image
+        async let nearbyTextTask = TextRecognizer.nearbyText(in: image, around: rect)
+        let cropTask = Task.detached(priority: .userInitiated) { () throws -> Data in
+            try Self.encodeCrop(image: image, rect: rect, padding: padding)
+        }
+
+        let cropPNG = try await cropTask.value
+        let nearbyText = await nearbyTextTask
+
+        let framePNG = try await frame.framePNG()
+        try await store.addSession(frame.session, framePNG: framePNG)
+
+        let fragment = try await store.addFragment(
+            sessionID: frame.session.id,
+            rect: rect,
+            note: note,
+            window: window,
+            region: region,
+            nearbyText: nearbyText,
+            cropPNG: cropPNG
+        )
+        await reload()
+        return fragment
+    }
+
+    func markingEnded() {
+        isMarking = false
+        Task {
+            await reload()
+        }
+    }
+
+    func updateNote(_ id: UUID, note: String) async {
+        do {
+            try await store.updateNote(id, note: note)
+            await reload()
+        } catch {
+            notice = Notice(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func delete(_ ids: [UUID]) async {
+        guard !ids.isEmpty else { return }
+        do {
+            try await store.delete(ids)
+            await reload()
+        } catch {
+            notice = Notice(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func setStatus(_ ids: [UUID], to status: FragmentStatus) async {
+        guard !ids.isEmpty else { return }
+        do {
+            try await store.setStatus(ids, to: status)
+            await reload()
+        } catch {
+            notice = Notice(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func deleteDelivered() async {
+        let ids = snapshot.fragments(withStatus: .delivered).map(\.id)
+        await delete(ids)
+    }
+
+    func dismissNotice() {
+        notice = nil
+    }
+
+    func refreshTivano() async {
+        tivano = await delivery.availability()
+    }
+
+    func send(_ ids: [UUID], via target: DeliveryTarget) async {
+        guard !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+
+        let outcome = await delivery.deliver(ids, snapshot: snapshot, to: target)
+        notice = outcome.notice
+        if let bundle = outcome.bundle {
+            lastBundle = bundle
+        }
+        await reload()
+        await refreshTivano()
+    }
+
+    func openTray() {
+        tray?.show()
+    }
+
+    func openSettings() {
+        settings?.show()
+    }
+
+    private nonisolated static func encodeCrop(
+        image: SendableImage,
+        rect: PixelRect,
+        padding: Int
+    ) throws -> Data {
+        guard let cropped = ImageRendering.crop(image.cgImage, to: rect, padding: padding),
+              let data = ImageRendering.pngData(cropped) else {
+            throw CaptureError.captureFailed(String(localized: "Couldn't crop the marked area."))
+        }
+        return data
+    }
+}

@@ -1,0 +1,238 @@
+import Foundation
+
+public struct ExportedBundle: Equatable, Sendable {
+    public var directory: URL
+    public var manifestURL: URL
+    public var promptText: String
+    /// plan.attachedImages order.
+    public var attachmentURLs: [URL]
+    /// plan.images order.
+    public var imageURLs: [URL]
+}
+
+public enum BundleExporterError: Error, Equatable, Sendable {
+    case missingFrame(UUID)
+    case missingCrop(UUID)
+    case renderFailed(String)
+    case io(String)
+}
+
+private struct BundleManifest: Codable, Sendable {
+    var schema: String
+    var createdAt: Date
+    var language: PromptLanguage
+    var items: [BundleManifestItem]
+    var images: [BundleManifestImage]
+}
+
+private struct BundleManifestItem: Codable, Sendable {
+    var number: Int
+    var fragmentID: UUID
+    var note: String
+    var app: String
+    var bundleID: String?
+    var windowTitle: String?
+    var region: RegionHint?
+    var rect: PixelRect
+    var frameSize: PixelSize
+    var nearbyText: [String]
+    var overview: String
+    var crop: String
+}
+
+private struct BundleManifestImage: Codable, Sendable {
+    var file: String
+    var kind: DeliveryImageKind
+    var numbers: [Int]
+    var attached: Bool
+}
+
+public enum BundleExporter {
+    /// Runs off the caller's actor (declare it `@concurrent`).
+    @concurrent
+    public static func export(
+        _ plan: DeliveryPlan,
+        store: FragmentStore,
+        language: PromptLanguage,
+        now: Date = Date()
+    ) async throws -> ExportedBundle {
+        let fm = FileManager.default
+        let bundlesRoot = store.bundlesDirectory
+        do {
+            try fm.createDirectory(at: bundlesRoot, withIntermediateDirectories: true)
+        } catch {
+            throw BundleExporterError.io(String(describing: error))
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let timestamp = formatter.string(from: now)
+
+        let bundleDirectory = try makeUniqueBundleDirectory(
+            under: bundlesRoot,
+            timestamp: timestamp,
+            fileManager: fm
+        )
+
+        do {
+            var sessionIndexByID: [UUID: Int] = [:]
+            var sessionByID: [UUID: CaptureSession] = [:]
+
+            for (idx, session) in plan.sessions.enumerated() {
+                let k = idx + 1
+                sessionIndexByID[session.id] = k
+                sessionByID[session.id] = session
+
+                let frameURL = store.frameURL(for: session.id)
+                guard let frameImage = ImageRendering.loadImage(at: frameURL) else {
+                    throw BundleExporterError.missingFrame(session.id)
+                }
+
+                let marks = plan.items
+                    .filter { $0.fragment.sessionID == session.id }
+                    .map { OverviewMark(number: $0.number, rect: $0.fragment.rect) }
+
+                let overviewKey = "overview-\(k)"
+                guard let annotated = ImageRendering.annotatedOverview(frameImage, marks: marks),
+                      let png = ImageRendering.pngData(annotated)
+                else {
+                    throw BundleExporterError.renderFailed(overviewKey)
+                }
+
+                let overviewURL = bundleDirectory.appendingPathComponent(
+                    "\(overviewKey).png",
+                    isDirectory: false
+                )
+                try png.write(to: overviewURL, options: .atomic)
+            }
+
+            for item in plan.items {
+                let sourceURL = store.cropURL(for: item.fragment.id)
+                guard fm.fileExists(atPath: sourceURL.path) else {
+                    throw BundleExporterError.missingCrop(item.fragment.id)
+                }
+                let destinationURL = bundleDirectory.appendingPathComponent(
+                    "crop-\(item.number).png",
+                    isDirectory: false
+                )
+                try fm.copyItem(at: sourceURL, to: destinationURL)
+            }
+
+            let promptText = PromptComposer.compose(
+                plan: plan,
+                bundleDirectory: bundleDirectory,
+                language: language
+            )
+            let promptURL = bundleDirectory.appendingPathComponent("prompt.md", isDirectory: false)
+            try Data(promptText.utf8).write(to: promptURL, options: .atomic)
+
+            let manifestItems: [BundleManifestItem] = plan.items.map { item in
+                let fragment = item.fragment
+                let session = sessionByID[fragment.sessionID]
+                let overviewIndex = sessionIndexByID[fragment.sessionID] ?? 1
+                let app = PromptComposer.appDisplayName(
+                    for: fragment,
+                    session: session,
+                    language: language
+                )
+                let rawBundleID = (fragment.window != nil)
+                    ? fragment.window?.bundleID
+                    : session?.frontmostApp?.bundleID
+                let bundleID = (rawBundleID?.isEmpty == false) ? rawBundleID : nil
+                let windowTitle = (fragment.window?.title?.isEmpty == false)
+                    ? fragment.window?.title
+                    : nil
+
+                return BundleManifestItem(
+                    number: item.number,
+                    fragmentID: fragment.id,
+                    note: fragment.note,
+                    app: app,
+                    bundleID: bundleID,
+                    windowTitle: windowTitle,
+                    region: fragment.region,
+                    rect: fragment.rect,
+                    frameSize: session?.frameSize ?? PixelSize(width: 0, height: 0),
+                    nearbyText: fragment.nearbyText,
+                    overview: "overview-\(overviewIndex).png",
+                    crop: "crop-\(item.number).png"
+                )
+            }
+
+            let manifestImages: [BundleManifestImage] = plan.images.map { image in
+                BundleManifestImage(
+                    file: image.fileName,
+                    kind: image.kind,
+                    numbers: image.numbers,
+                    attached: image.attached
+                )
+            }
+
+            let manifest = BundleManifest(
+                schema: "markode.bundle/1",
+                createdAt: now,
+                language: language,
+                items: manifestItems,
+                images: manifestImages
+            )
+
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            encoder.dateEncodingStrategy = .iso8601
+            let manifestData = try encoder.encode(manifest)
+            let manifestURL = bundleDirectory.appendingPathComponent(
+                "manifest.json",
+                isDirectory: false
+            )
+            try manifestData.write(to: manifestURL, options: .atomic)
+
+            let attachmentURLs = plan.attachedImages.map {
+                bundleDirectory.appendingPathComponent($0.fileName, isDirectory: false)
+            }
+            let imageURLs = plan.images.map {
+                bundleDirectory.appendingPathComponent($0.fileName, isDirectory: false)
+            }
+
+            return ExportedBundle(
+                directory: bundleDirectory,
+                manifestURL: manifestURL,
+                promptText: promptText,
+                attachmentURLs: attachmentURLs,
+                imageURLs: imageURLs
+            )
+        } catch let exporterError as BundleExporterError {
+            try? fm.removeItem(at: bundleDirectory)
+            throw exporterError
+        } catch {
+            try? fm.removeItem(at: bundleDirectory)
+            throw BundleExporterError.io(String(describing: error))
+        }
+    }
+
+    private static func makeUniqueBundleDirectory(
+        under root: URL,
+        timestamp: String,
+        fileManager: FileManager
+    ) throws -> URL {
+        while true {
+            let suffix = String(UUID().uuidString.lowercased().prefix(6))
+            let candidate = root.appendingPathComponent(
+                "\(timestamp)-\(suffix)",
+                isDirectory: true
+            )
+            do {
+                try fileManager.createDirectory(
+                    at: candidate,
+                    withIntermediateDirectories: false
+                )
+                return candidate
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                continue
+            } catch {
+                throw BundleExporterError.io(String(describing: error))
+            }
+        }
+    }
+}

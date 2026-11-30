@@ -1,0 +1,51 @@
+name: Markode
+options:
+  bundleIdPrefix: dev.tivano
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+packages:
+  MarkodeCore:
+    path: Packages/MarkodeCore
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Markode:
+    type: application
+    platform: macOS
+    sources:
+      - Markode
+    dependencies:
+      - package: MarkodeCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.tivano.Markode
+        PRODUCT_NAME: Markode
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Markode
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Developer ID Application"
+        DEVELOPMENT_TEAM: 5WF7HRPLRX
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+schemes:
+  Markode:
+    build:
+      targets:
+        Markode: all
+    run:
+      config: Debug
+    archive:
+      config: Release
