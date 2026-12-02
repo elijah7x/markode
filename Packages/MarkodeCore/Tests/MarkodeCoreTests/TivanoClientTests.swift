@@ -263,6 +263,84 @@ struct TivanoClientTests {
     }
 
     @Test
+    func operationFailureKeepsCodeAndDetail() async throws {
+        let instanceUUID = UUID()
+        let welcomeJSON = """
+        {"result":{"welcome":{"_0":{"edition":"release","instance":"\(instanceUUID.uuidString)","maxFrame":1048576,"maxText":65536,"methods":["info","draftAppend"],"version":1}}}}
+        """
+        let server = try FakeTivanoServer(welcomeJSON: welcomeJSON) { id in
+            """
+            {"id":"\(id)","result":{"operation":{"_0":{"state":"failed","error":{"code":"bounds","detail":"attachment_room=3"}}}}}
+            """
+        }
+        defer { server.tearDown() }
+
+        let client = TivanoClient(timeout: 5)
+        let endpoint = TivanoEndpoint(edition: .release, socketPath: server.socketPath)
+        let draft = TivanoDraft(text: "Hi", attachmentPaths: [])
+
+        do {
+            _ = try await client.appendDraft(draft, to: endpoint)
+            Issue.record("Expected appendDraft to throw")
+        } catch let error as TivanoClientError {
+            #expect(
+                error == .rejected(TivanoFailure(code: "bounds", detail: "attachment_room=3"))
+            )
+            if case .rejected(let failure) = error {
+                #expect(failure.attachmentRoom == 3)
+            }
+        }
+    }
+
+    @Test
+    func failedStateWithoutErrorIsFailed() async throws {
+        let instanceUUID = UUID()
+        let welcomeJSON = """
+        {"result":{"welcome":{"_0":{"edition":"release","instance":"\(instanceUUID.uuidString)","maxFrame":1048576,"maxText":65536,"methods":["info","draftAppend"],"version":1}}}}
+        """
+        let server = try FakeTivanoServer(welcomeJSON: welcomeJSON) { id in
+            """
+            {"id":"\(id)","result":{"operation":{"_0":{"state":"failed"}}}}
+            """
+        }
+        defer { server.tearDown() }
+
+        let client = TivanoClient(timeout: 5)
+        let endpoint = TivanoEndpoint(edition: .release, socketPath: server.socketPath)
+        let draft = TivanoDraft(text: "Hi", attachmentPaths: [])
+
+        await #expect(throws: TivanoClientError.rejected(TivanoFailure(code: "failed"))) {
+            _ = try await client.appendDraft(draft, to: endpoint)
+        }
+    }
+
+    @Test
+    func unknownStateIsUnconfirmed() async throws {
+        let instanceUUID = UUID()
+        let welcomeJSON = """
+        {"result":{"welcome":{"_0":{"edition":"release","instance":"\(instanceUUID.uuidString)","maxFrame":1048576,"maxText":65536,"methods":["info","draftAppend"],"version":1}}}}
+        """
+        let server = try FakeTivanoServer(welcomeJSON: welcomeJSON) { id in
+            """
+            {"id":"\(id)","result":{"operation":{"_0":{"state":"unknown"}}}}
+            """
+        }
+        defer { server.tearDown() }
+
+        let client = TivanoClient(timeout: 5)
+        let endpoint = TivanoEndpoint(edition: .release, socketPath: server.socketPath)
+        let draft = TivanoDraft(text: "Hi", attachmentPaths: [])
+
+        await #expect(
+            throws: TivanoClientError.rejected(
+                TivanoFailure(code: "unconfirmed", detail: "unknown")
+            )
+        ) {
+            _ = try await client.appendDraft(draft, to: endpoint)
+        }
+    }
+
+    @Test
     func missingSocketFolderThrowsNotRunning() async {
         let missingPath = "/private/tmp/mkd-missing-\(UUID().uuidString.prefix(8))/release/control.sock"
         let endpoint = TivanoEndpoint(edition: .release, socketPath: missingPath)

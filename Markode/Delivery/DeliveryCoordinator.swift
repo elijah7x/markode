@@ -168,6 +168,12 @@ final class DeliveryCoordinator {
             )
 
             do {
+                if preferences.activateTivanoAfterSend {
+                    // macOS lets Tivano come to the front only when the active app yields activation to it.
+                    NSApp.yieldActivation(
+                        toApplicationWithBundleIdentifier: Self.bundleIdentifier(for: edition)
+                    )
+                }
                 _ = try await client.appendDraft(draft, to: connection.endpoint)
                 try? await store.setStatus(fragmentIDs, to: .delivered)
                 return DeliveryOutcome(
@@ -180,12 +186,14 @@ final class DeliveryCoordinator {
             } catch let error as TivanoClientError {
                 if !replanned, case .rejected(let failure) = error,
                    let room = failure.attachmentRoom, room < budget {
+                    try? FileManager.default.removeItem(at: bundle.directory)
                     budget = room
                     replanned = true
                     continue
                 }
                 switch error {
                 case .notRunning:
+                    try? FileManager.default.removeItem(at: bundle.directory)
                     return await exportAndCopyToClipboard(
                         fragments: fragments,
                         fragmentIDs: fragmentIDs,
@@ -194,6 +202,7 @@ final class DeliveryCoordinator {
                         successNotice: Self.notRunningNotice
                     )
                 case .unsupported:
+                    try? FileManager.default.removeItem(at: bundle.directory)
                     return await exportAndCopyToClipboard(
                         fragments: fragments,
                         fragmentIDs: fragmentIDs,
@@ -272,6 +281,17 @@ final class DeliveryCoordinator {
         )
     }
 
+    private static func bundleIdentifier(for edition: TivanoEdition) -> String {
+        switch edition {
+        case .release:
+            "dev.tivano.Tivano"
+        case .preview:
+            "dev.tivano.Tivano.preview"
+        case .dev:
+            "dev.tivano.Tivano.dev"
+        }
+    }
+
     private static func rejectedMessage(for failure: TivanoFailure) -> String {
         switch failure.code {
         case "notFound":
@@ -286,6 +306,16 @@ final class DeliveryCoordinator {
             String(localized: "That is too much for one message. Send fewer items.")
         case "invalidRequest":
             String(localized: "Tivano couldn't read the images.")
+        case "busy":
+            if failure.detail == "editing_message" {
+                String(localized: "Finish editing the sent message in Tivano first.")
+            } else {
+                String(localized: "Tivano is busy. Try again in a moment.")
+            }
+        case "missingProject":
+            String(localized: "This chat's project is missing in Tivano. Open another chat.")
+        case "unconfirmed":
+            String(localized: "Tivano didn't confirm the draft. Check the chat before sending again.")
         default:
             String(localized: "Tivano refused the draft (\(failure.code)).")
         }

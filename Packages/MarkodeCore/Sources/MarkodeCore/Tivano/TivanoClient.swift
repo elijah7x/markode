@@ -124,6 +124,12 @@ public struct TivanoClient: Sendable {
             if outcome.state == "failed" {
                 throw TivanoClientError.rejected(TivanoFailure(code: "failed"))
             }
+            // Tivano answers a ticket more than 30 s off its clock with state "unknown" and leaves the draft untouched, so only "ended" confirms the append.
+            guard outcome.state == "ended" else {
+                throw TivanoClientError.rejected(
+                    TivanoFailure(code: "unconfirmed", detail: outcome.state)
+                )
+            }
 
             return TivanoDraftReceipt(edition: endpoint.edition, threadID: outcome.threadID)
         }

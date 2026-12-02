@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Markode is a standalone macOS menu-bar utility that freezes a display, lets the user mark UI defects with numbered boxes and notes into a persistent local tray, and delivers selected items as a reviewable draft (annotated overviews, close-up crops, and structured prompt text) to Tivano's composer or the clipboard.
+Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) that freezes a display, lets the user mark UI defects with numbered boxes and notes into a persistent local tray, and delivers selected items as a reviewable draft (annotated overviews, close-up crops, and structured prompt text) to Tivano's composer or the clipboard.
 
 ## Layout and Dependency Direction
 
@@ -13,6 +13,8 @@ Markode is a standalone macOS menu-bar utility that freezes a display, lets the 
 - Full offline verification (never launches the app): `zsh scripts/verify.sh`
 - Core unit tests only: `swift test --package-path Packages/MarkodeCore`
 - Regenerate Xcode project: `xcodegen generate`
+- Package locally (Release, Developer ID, installed to `/Applications/Markode.app`, never launched or notarized): `zsh scripts/package_local.sh`
+- Regenerate the app icon PNGs: `swift scripts/generate_icon.swift Markode/Resources/Assets.xcassets/AppIcon.appiconset`
 - Never commit `Markode.xcodeproj`; `project.yml` is the single source of truth.
 
 ## Conventions

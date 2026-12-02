@@ -64,6 +64,39 @@ nonisolated enum PromptLanguageSetting: String, CaseIterable, Hashable, Sendable
     }
 }
 
+nonisolated enum RetentionPeriod: String, CaseIterable, Hashable, Sendable {
+    case oneDay
+    case threeDays
+    case sevenDays
+    case never
+
+    var displayName: String {
+        switch self {
+        case .oneDay:
+            String(localized: "1 Day")
+        case .threeDays:
+            String(localized: "3 Days")
+        case .sevenDays:
+            String(localized: "7 Days")
+        case .never:
+            String(localized: "Never")
+        }
+    }
+
+    var interval: TimeInterval? {
+        switch self {
+        case .oneDay:
+            86_400
+        case .threeDays:
+            259_200
+        case .sevenDays:
+            604_800
+        case .never:
+            nil
+        }
+    }
+}
+
 @Observable
 final class Preferences {
     private enum Keys {
@@ -75,6 +108,8 @@ final class Preferences {
         static let activateTivanoAfterSend = "markode.activateTivanoAfterSend"
         static let promptLanguage = "markode.promptLanguage"
         static let showDelivered = "markode.showDelivered"
+        static let legacyRetention = "markode.retention"
+        static let autoDiscard = "markode.autoDiscard"
     }
 
     private let defaults: UserDefaults
@@ -121,8 +156,27 @@ final class Preferences {
         didSet { defaults.set(showDelivered, forKey: Keys.showDelivered) }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    var retention: RetentionPeriod = .sevenDays {
+        didSet { defaults.set(retention.rawValue, forKey: Keys.autoDiscard) }
+    }
+
+    init(
+        defaults: UserDefaults = .standard,
+        hasExistingPool: Bool = FileManager.default.fileExists(
+            atPath: FragmentStore.defaultRoot().appendingPathComponent("pool.json").path
+        )
+    ) {
         self.defaults = defaults
+        let hadPriorInstall = hasExistingPool
+            || defaults.object(forKey: Keys.legacyRetention) != nil
+            || defaults.object(forKey: Keys.hotkeyEnabled) != nil
+            || defaults.object(forKey: Keys.hotkey) != nil
+            || defaults.object(forKey: Keys.floatingButtonEnabled) != nil
+            || defaults.object(forKey: Keys.floatingButtonOrigin) != nil
+            || defaults.object(forKey: Keys.tivanoTarget) != nil
+            || defaults.object(forKey: Keys.activateTivanoAfterSend) != nil
+            || defaults.object(forKey: Keys.promptLanguage) != nil
+            || defaults.object(forKey: Keys.showDelivered) != nil
 
         if defaults.object(forKey: Keys.hotkeyEnabled) != nil {
             self.hotkeyEnabled = defaults.bool(forKey: Keys.hotkeyEnabled)
@@ -159,6 +213,16 @@ final class Preferences {
 
         if defaults.object(forKey: Keys.showDelivered) != nil {
             self.showDelivered = defaults.bool(forKey: Keys.showDelivered)
+        }
+
+        if let raw = defaults.string(forKey: Keys.autoDiscard),
+           let period = RetentionPeriod(rawValue: raw) {
+            self.retention = period
+        } else if hadPriorInstall {
+            // Existing installations previously guaranteed staged marks were never auto-removed
+            // and defaulted delivered retention to 30 days; preserve everything until explicitly chosen.
+            self.retention = .never
+            defaults.set(RetentionPeriod.never.rawValue, forKey: Keys.autoDiscard)
         }
     }
 }

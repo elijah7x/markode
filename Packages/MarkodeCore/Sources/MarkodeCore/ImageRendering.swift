@@ -98,12 +98,10 @@ public enum ImageRendering {
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
 
-        let redColor = CGColor(srgbRed: 1.0, green: 59.0 / 255.0, blue: 48.0 / 255.0, alpha: 1.0)
-        let whiteColor = CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        let redColor = badgeFillColor
         let lineWidth = max(3.0, (max(canvasW, canvasH) / 640.0).rounded())
         let fontSize = max(14.0, (max(canvasW, canvasH) / 70.0).rounded())
-        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, fontSize, nil)
-            ?? CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
+        let font = makeBadgeFont(size: fontSize)
 
         for mark in marks {
             guard !mark.rect.isEmpty else { continue }
@@ -127,70 +125,191 @@ public enum ImageRendering {
             context.stroke(strokeRect)
             context.restoreGState()
 
-            let labelText = "\(mark.number)"
-            let attributes: [CFString: Any] = [
-                kCTFontAttributeName: font,
-                kCTForegroundColorAttributeName: whiteColor,
-            ]
-            guard let attributed = CFAttributedStringCreate(
-                nil,
-                labelText as CFString,
-                attributes as CFDictionary
-            ) else {
-                continue
-            }
-            let line = CTLineCreateWithAttributedString(attributed)
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            var leading: CGFloat = 0
-            let typographicWidth = CGFloat(
-                CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            drawPillBadge(
+                number: mark.number,
+                font: font,
+                fontSize: fontSize,
+                origin: { badgeSize in
+                    var badgeX = boxRect.minX
+                    var badgeY = boxRect.maxY
+                    if badgeY + badgeSize.height > canvasH {
+                        badgeY = boxRect.maxY - badgeSize.height
+                    }
+                    badgeX = min(max(0.0, badgeX), max(0.0, canvasW - badgeSize.width))
+                    badgeY = min(max(0.0, badgeY), max(0.0, canvasH - badgeSize.height))
+                    return CGPoint(x: badgeX, y: badgeY)
+                },
+                in: context
             )
-            let capHeight = CTFontGetCapHeight(font)
-            let padX = 0.5 * fontSize
-            let padY = 0.25 * fontSize
-            let badgeHeight = max(1.0, capHeight + 2.0 * padY)
-            let badgeWidth = max(badgeHeight, typographicWidth + 2.0 * padX)
-
-            var badgeX = boxRect.minX
-            var badgeY = boxRect.maxY
-            if badgeY + badgeHeight > canvasH {
-                badgeY = boxRect.maxY - badgeHeight
-            }
-            badgeX = min(max(0.0, badgeX), max(0.0, canvasW - badgeWidth))
-            badgeY = min(max(0.0, badgeY), max(0.0, canvasH - badgeHeight))
-
-            let badgeRect = CGRect(x: badgeX, y: badgeY, width: badgeWidth, height: badgeHeight)
-            let cornerRadius = min(badgeHeight / 2.0, badgeWidth / 2.0)
-            let badgePath = CGPath(
-                roundedRect: badgeRect,
-                cornerWidth: cornerRadius,
-                cornerHeight: cornerRadius,
-                transform: nil
-            )
-
-            context.saveGState()
-            context.setFillColor(redColor)
-            context.addPath(badgePath)
-            context.fillPath()
-
-            let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-            let penX: CGFloat
-            let penY: CGFloat
-            if !glyphBounds.isNull, !glyphBounds.isEmpty {
-                penX = badgeRect.midX - glyphBounds.midX
-                penY = badgeRect.midY - glyphBounds.midY
-            } else {
-                penX = badgeRect.minX + padX
-                penY = badgeRect.minY + padY + descent
-            }
-            context.setFillColor(whiteColor)
-            context.textMatrix = .identity
-            context.textPosition = CGPoint(x: penX, y: penY)
-            CTLineDraw(line, context)
-            context.restoreGState()
         }
 
         return context.makeImage()
+    }
+
+    /// Lays close-ups out row by row on a light gray sheet, each unscaled under a band holding
+    /// its numbered red badge, then downscales so the longest side is at most `maxLongSide`
+    /// (never upscales). Returns nil for no cells.
+    public static func contactSheet(
+        _ cells: [(number: Int, image: CGImage)],
+        maxLongSide: Int = 2560
+    ) -> CGImage? {
+        let count = cells.count
+        guard count > 0, maxLongSide > 0 else {
+            return nil
+        }
+
+        let columns = Int(ceil(sqrt(Double(count))))
+        let rows = (count + columns - 1) / columns
+        let cellW = cells.map { $0.image.width }.max() ?? 0
+        let cellH = cells.map { $0.image.height }.max() ?? 0
+        let unit = Double(max(cellW, cellH))
+        let gutter = max(16.0, unit / 24.0)
+        let band = max(36.0, unit / 10.0)
+
+        let W = Double(columns * cellW) + Double(columns + 1) * gutter
+        let H = Double(rows) * (Double(cellH) + band) + Double(rows + 1) * gutter
+        let s = min(1.0, Double(maxLongSide) / max(W, H))
+        let outW = max(1, Int((W * s).rounded()))
+        let outH = max(1, Int((H * s).rounded()))
+
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil,
+                  width: outW,
+                  height: outH,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else {
+            return nil
+        }
+
+        let canvasW = CGFloat(outW)
+        let canvasH = CGFloat(outH)
+
+        context.interpolationQuality = .high
+        let backgroundColor = CGColor(
+            srgbRed: 242.0 / 255.0,
+            green: 242.0 / 255.0,
+            blue: 247.0 / 255.0,
+            alpha: 1.0
+        )
+        context.setFillColor(backgroundColor)
+        context.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
+
+        let fontSize = CGFloat(0.5 * band * s)
+        let font = makeBadgeFont(size: fontSize)
+
+        for (i, cell) in cells.enumerated() {
+            let col = i % columns
+            let row = i / columns
+            let x = gutter + Double(col) * (Double(cellW) + gutter)
+            let y = gutter + Double(row) * (Double(cellH) + band + gutter)
+
+            let imgW = CGFloat(Double(cell.image.width) * s)
+            let imgH = CGFloat(Double(cell.image.height) * s)
+            if imgW > 0, imgH > 0 {
+                let imgX = CGFloat(x * s)
+                let imgTopY = CGFloat((y + band) * s)
+                let imgCGY = canvasH - (imgTopY + imgH)
+                context.draw(cell.image, in: CGRect(x: imgX, y: imgCGY, width: imgW, height: imgH))
+            }
+
+            let badgeLeftX = CGFloat(x * s)
+            let bandMidCGY = canvasH - CGFloat((y + 0.5 * band) * s)
+            drawPillBadge(
+                number: cell.number,
+                font: font,
+                fontSize: fontSize,
+                origin: { badgeSize in
+                    CGPoint(
+                        x: badgeLeftX,
+                        y: bandMidCGY - badgeSize.height / 2.0
+                    )
+                },
+                in: context
+            )
+        }
+
+        return context.makeImage()
+    }
+
+    private static var badgeFillColor: CGColor {
+        CGColor(srgbRed: 1.0, green: 59.0 / 255.0, blue: 48.0 / 255.0, alpha: 1.0)
+    }
+
+    private static var badgeTextColor: CGColor {
+        CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+    }
+
+    private static func makeBadgeFont(size: CGFloat) -> CTFont {
+        CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)
+            ?? CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+    }
+
+    private static func drawPillBadge(
+        number: Int,
+        font: CTFont,
+        fontSize: CGFloat,
+        origin: (_ badgeSize: CGSize) -> CGPoint,
+        in context: CGContext
+    ) {
+        let whiteColor = badgeTextColor
+        let labelText = "\(number)"
+        let attributes: [CFString: Any] = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: whiteColor,
+        ]
+        guard let attributed = CFAttributedStringCreate(
+            nil,
+            labelText as CFString,
+            attributes as CFDictionary
+        ) else {
+            return
+        }
+        let line = CTLineCreateWithAttributedString(attributed)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let typographicWidth = CGFloat(
+            CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        )
+        let capHeight = CTFontGetCapHeight(font)
+        let padX = 0.5 * fontSize
+        let padY = 0.25 * fontSize
+        let badgeHeight = max(1.0, capHeight + 2.0 * padY)
+        let badgeWidth = max(badgeHeight, typographicWidth + 2.0 * padX)
+        let badgeSize = CGSize(width: badgeWidth, height: badgeHeight)
+        let badgeRect = CGRect(origin: origin(badgeSize), size: badgeSize)
+        let cornerRadius = min(badgeHeight / 2.0, badgeWidth / 2.0)
+        let badgePath = CGPath(
+            roundedRect: badgeRect,
+            cornerWidth: cornerRadius,
+            cornerHeight: cornerRadius,
+            transform: nil
+        )
+
+        context.saveGState()
+        context.setFillColor(badgeFillColor)
+        context.addPath(badgePath)
+        context.fillPath()
+
+        let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let penX: CGFloat
+        let penY: CGFloat
+        if !glyphBounds.isNull, !glyphBounds.isEmpty {
+            penX = badgeRect.midX - glyphBounds.midX
+            penY = badgeRect.midY - glyphBounds.midY
+        } else {
+            penX = badgeRect.minX + padX
+            penY = badgeRect.minY + padY + descent
+        }
+        context.setFillColor(whiteColor)
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: penX, y: penY)
+        CTLineDraw(line, context)
+        context.restoreGState()
     }
 }

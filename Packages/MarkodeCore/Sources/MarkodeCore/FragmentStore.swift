@@ -41,6 +41,16 @@ public enum FragmentStoreError: Error, Equatable, Sendable {
     case io(String)
 }
 
+public struct PruneSummary: Equatable, Sendable {
+    public var fragments: Int
+    public var bundles: Int
+
+    public init(fragments: Int, bundles: Int) {
+        self.fragments = fragments
+        self.bundles = bundles
+    }
+}
+
 public actor FragmentStore {
     public nonisolated let root: URL
     private var pool: PoolSnapshot
@@ -165,12 +175,69 @@ public actor FragmentStore {
         return fragment
     }
 
+    /// Stores `session` (writing `framePNG`) unless it is already stored, then adds the fragment as
+    /// `addFragment(sessionID:...)` does, all in one actor turn: a prune or delete running meanwhile
+    /// never sees the new session without its fragment and garbage-collects it. A failure restores
+    /// the pool and removes the files written for this call.
+    public func addFragment(
+        in session: CaptureSession,
+        framePNG: Data,
+        rect: PixelRect,
+        note: String,
+        window: WindowContext?,
+        region: RegionHint?,
+        nearbyText: [String],
+        cropPNG: Data,
+        createdAt: Date = Date()
+    ) throws -> Fragment {
+        let previous = pool
+        let isNewSession = !pool.sessions.contains { $0.id == session.id }
+        if isNewSession {
+            try Self.writeFileAtomically(framePNG, to: frameURL(for: session.id))
+            pool.sessions.append(session)
+        }
+        do {
+            return try addFragment(
+                sessionID: session.id,
+                rect: rect,
+                note: note,
+                window: window,
+                region: region,
+                nearbyText: nearbyText,
+                cropPNG: cropPNG,
+                createdAt: createdAt
+            )
+        } catch {
+            // Restore the pool (session, fragment and number) and drop the files written for it,
+            // so a later save cannot persist a half-added mark.
+            let previousIDs = Set(previous.fragments.map(\.id))
+            for fragment in pool.fragments where !previousIDs.contains(fragment.id) {
+                try? FileManager.default.removeItem(at: cropURL(for: fragment.id).deletingLastPathComponent())
+            }
+            pool = previous
+            if isNewSession {
+                try? FileManager.default.removeItem(at: frameURL(for: session.id).deletingLastPathComponent())
+            }
+            throw error
+        }
+    }
+
     /// Throws .unknownFragment.
     public func updateNote(_ id: UUID, note: String) throws {
         guard let index = pool.fragments.firstIndex(where: { $0.id == id }) else {
             throw FragmentStoreError.unknownFragment(id)
         }
         pool.fragments[index].note = note
+        try savePool()
+    }
+
+    /// Sets the fragment's `nearbyText` and saves `pool.json`. Throws `.unknownFragment` when `id`
+    /// is not stored.
+    public func updateNearbyText(_ id: UUID, lines: [String]) throws {
+        guard let index = pool.fragments.firstIndex(where: { $0.id == id }) else {
+            throw FragmentStoreError.unknownFragment(id)
+        }
+        pool.fragments[index].nearbyText = lines
         try savePool()
     }
 
@@ -243,6 +310,111 @@ public actor FragmentStore {
 
     public nonisolated var bundlesDirectory: URL {
         root.appendingPathComponent("bundles", isDirectory: true)
+    }
+
+    /// Deletes staged fragments whose `createdAt` is earlier than `cutoff`, delivered fragments
+    /// whose `deliveredAt` (falling back to `createdAt`) is earlier than `cutoff` (along with any
+    /// sessions left empty), then deletes bundle folders directly under `bundles/` whose creation
+    /// date—or content modification date when there is no creation date—is earlier than `cutoff`.
+    /// Folders with neither date, hidden entries, and non-directory files are kept.
+    public func prune(before cutoff: Date) throws -> PruneSummary {
+        let expiredIDs = pool.fragments.compactMap { fragment -> UUID? in
+            let timestamp: Date
+            switch fragment.status {
+            case .staged:
+                timestamp = fragment.createdAt
+            case .delivered:
+                timestamp = fragment.deliveredAt ?? fragment.createdAt
+            }
+            return timestamp < cutoff ? fragment.id : nil
+        }
+        if !expiredIDs.isEmpty {
+            try delete(expiredIDs)
+        }
+
+        let fm = FileManager.default
+        var removedBundles = 0
+        for folder in try listBundleFolders() {
+            guard let date = folder.creationDate ?? folder.modificationDate,
+                  date < cutoff
+            else {
+                continue
+            }
+            do {
+                try fm.removeItem(at: folder.url)
+                removedBundles += 1
+            } catch {
+                throw FragmentStoreError.io(String(describing: error))
+            }
+        }
+
+        return PruneSummary(fragments: expiredIDs.count, bundles: removedBundles)
+    }
+
+    /// Deletes every bundle folder directly under `bundles/`, leaving hidden entries and
+    /// non-directory files alone, and returns how many folders were removed.
+    public func deleteAllBundles() throws -> Int {
+        let fm = FileManager.default
+        let folders = try listBundleFolders()
+        for folder in folders {
+            do {
+                try fm.removeItem(at: folder.url)
+            } catch {
+                throw FragmentStoreError.io(String(describing: error))
+            }
+        }
+        return folders.count
+    }
+
+    private struct BundleFolderEntry {
+        var url: URL
+        var creationDate: Date?
+        var modificationDate: Date?
+    }
+
+    private func listBundleFolders() throws -> [BundleFolderEntry] {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: bundlesDirectory.path) else {
+            return []
+        }
+        let keys: Set<URLResourceKey> = [
+            .isDirectoryKey,
+            .creationDateKey,
+            .contentModificationDateKey,
+        ]
+        let urls: [URL]
+        do {
+            urls = try fm.contentsOfDirectory(
+                at: bundlesDirectory,
+                includingPropertiesForKeys: Array(keys),
+                options: [.skipsHiddenFiles]
+            )
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        } catch {
+            throw FragmentStoreError.io(String(describing: error))
+        }
+
+        var entries: [BundleFolderEntry] = []
+        for url in urls {
+            let values: URLResourceValues
+            do {
+                values = try url.resourceValues(forKeys: keys)
+            } catch {
+                throw FragmentStoreError.io(String(describing: error))
+            }
+            guard values.isDirectory == true else {
+                continue
+            }
+            entries.append(
+                BundleFolderEntry(
+                    url: url,
+                    creationDate: values.creationDate,
+                    modificationDate: values.contentModificationDate
+                )
+            )
+        }
+        return entries
     }
 
     private func savePool() throws {

@@ -7,11 +7,11 @@ struct OverlayView: View {
     let onFinish: () -> Void
 
     @State private var liveDragRect: CGRect?
+    @State private var isHoveringDone = false
     @FocusState private var isNoteFocused: Bool
 
-    private static let markRed = Color(red: 1.0, green: 0x3B / 255.0, blue: 0x30 / 255.0)
-    private static let cardWidth: CGFloat = 320
-    private static let cardEstimatedHeight: CGFloat = 120
+    private static let cardWidth: CGFloat = 340
+    private static let cardEstimatedHeight: CGFloat = 96
     private static let screenMargin: CGFloat = 12
     private static let cardGap: CGFloat = 8
 
@@ -33,8 +33,7 @@ struct OverlayView: View {
             .resizable()
             .frame(width: canvasSize.width, height: canvasSize.height)
 
-            Color.black.opacity(0.12)
-                .frame(width: canvasSize.width, height: canvasSize.height)
+            spotlightScrim
 
             Color.clear
                 .frame(width: canvasSize.width, height: canvasSize.height)
@@ -48,9 +47,9 @@ struct OverlayView: View {
             }
 
             if let rect = liveDragRect ?? state.draftRect {
-                Rectangle()
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .stroke(
-                        Self.markRed,
+                        Theme.markCoral,
                         style: StrokeStyle(lineWidth: 2, dash: [6, 4])
                     )
                     .frame(width: rect.width, height: rect.height)
@@ -58,17 +57,52 @@ struct OverlayView: View {
                     .allowsHitTesting(false)
             }
 
-            hintBar
-                .frame(maxWidth: .infinity, alignment: .top)
-                .padding(.top, 36)
-                .allowsHitTesting(false)
-
-            if let draftRect = state.draftRect {
-                noteEditorCard(for: draftRect)
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                hintBar
+                Spacer(minLength: 0)
             }
+            .padding(.top, 32)
+            .frame(width: canvasSize.width, alignment: .top)
+
+            ZStack(alignment: .topLeading) {
+                if let draftRect = state.draftRect {
+                    noteEditorCard(for: draftRect)
+                        .transition(.scale(scale: 0.96).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.18), value: state.draftRect != nil)
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
         .ignoresSafeArea()
+    }
+
+    private var spotlightScrim: some View {
+        let committedRects = state.committed.map(\.rectInPoints).filter { !$0.isEmpty }
+        let activeRect = (liveDragRect ?? state.draftRect).flatMap { $0.isEmpty ? nil : $0 }
+
+        return Canvas { context, size in
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .color(.black.opacity(0.22))
+            )
+            context.blendMode = .destinationOut
+            for rect in committedRects {
+                context.fill(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: rect),
+                    with: .color(.black)
+                )
+            }
+            if let activeRect {
+                context.fill(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: activeRect),
+                    with: .color(.black)
+                )
+            }
+        }
+        .compositingGroup()
+        .frame(width: canvasSize.width, height: canvasSize.height)
+        .allowsHitTesting(false)
     }
 
     private var dragGesture: some Gesture {
@@ -112,39 +146,107 @@ struct OverlayView: View {
     @ViewBuilder
     private func committedMarkView(_ mark: CommittedMark) -> some View {
         let rect = mark.rectInPoints
-        let badgeY = rect.minY >= 24 ? rect.minY - 22 : rect.minY + 4
+        let badgeX = min(
+            max(rect.minX, Self.screenMargin),
+            max(Self.screenMargin, canvasSize.width - 44)
+        )
+        let badgeY = rect.minY >= 26
+            ? rect.minY - 23
+            : min(rect.maxY + 4, canvasSize.height - 24)
 
         ZStack(alignment: .topLeading) {
-            Rectangle()
-                .stroke(Self.markRed, lineWidth: 2)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .stroke(Color.white.opacity(0.35), lineWidth: 0.5)
+                .frame(width: rect.width + 2.5, height: rect.height + 2.5)
+                .offset(x: rect.minX - 1.25, y: rect.minY - 1.25)
+
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(Theme.markCoral, lineWidth: 2)
                 .frame(width: rect.width, height: rect.height)
                 .offset(x: rect.minX, y: rect.minY)
 
             Text("#\(mark.number)")
-                .font(.caption.weight(.bold).monospacedDigit())
+                .font(.system(size: 11, weight: .bold).monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Self.markRed, in: Capsule())
-                .offset(x: rect.minX, y: badgeY)
+                .background(Theme.markCoral, in: Capsule())
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                .offset(x: badgeX, y: badgeY)
         }
     }
 
     private var hintBar: some View {
-        HStack(spacing: 8) {
-            Text("Drag to mark · Return to save · Esc to finish")
+        HStack(spacing: 10) {
+            Text("Drag to mark")
+
+            hudSeparator
+
+            HStack(spacing: 5) {
+                keycap("↩")
+                Text("Save mark")
+            }
+
+            hudSeparator
+
+            HStack(spacing: 5) {
+                keycap("⎋")
+                Text("Finish")
+            }
+
             if !state.committed.isEmpty {
-                Text("·")
-                    .foregroundStyle(.secondary)
-                Text("\(state.committed.count) marked")
-                    .fontWeight(.semibold)
+                Button(action: onFinish) {
+                    Text("Done (\(state.committed.count))")
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(
+                            isHoveringDone && !isInteractionLocked ? Theme.accentHover : Theme.accent,
+                            in: Capsule()
+                        )
+                        .opacity(isInteractionLocked ? 0.42 : 1)
+                }
+                .buttonStyle(.plain)
+                .disabled(isInteractionLocked)
+                .onHover { isHoveringDone = $0 }
             }
         }
-        .font(.callout)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(.thickMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+        .font(.system(size: 12.5))
+        .foregroundStyle(Color(white: 0.92))
+        .padding(.leading, 14)
+        .padding(.trailing, state.committed.isEmpty ? 14 : 4)
+        .frame(height: 32)
+        .background(Theme.overlayHUD.opacity(0.92), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.28), radius: 10, y: 3)
+        .environment(\.colorScheme, .dark)
+        .pointerStyle(.default)
+    }
+
+    private var hudSeparator: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 1, height: 12)
+    }
+
+    private func keycap(_ symbol: String) -> some View {
+        Text(verbatim: symbol)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Color(white: 0.92))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.white.opacity(0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+            )
     }
 
     private func noteEditorCard(for draftRect: CGRect) -> some View {
@@ -154,13 +256,31 @@ struct OverlayView: View {
         let belowY = draftRect.maxY + Self.cardGap
         let fitsBelow = belowY + Self.cardEstimatedHeight <= canvasSize.height - Self.screenMargin
         let aboveY = max(Self.screenMargin, draftRect.minY - Self.cardGap - Self.cardEstimatedHeight)
-        let cardY = fitsBelow ? belowY : aboveY
+        let maxY = max(Self.screenMargin, canvasSize.height - Self.cardEstimatedHeight - Self.screenMargin)
+        let cardY = min(fitsBelow ? belowY : aboveY, maxY)
 
         let trimmedNote = state.note.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return VStack(alignment: .leading, spacing: 8) {
-            TextField("What should change here?", text: $state.note)
-                .textFieldStyle(.roundedBorder)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("#\(state.nextNumber)")
+                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.markCoral, in: Capsule())
+
+                TextField(
+                    "Note",
+                    text: $state.note,
+                    prompt: Text("What should change here?")
+                        .foregroundStyle(Color(white: 0.58))
+                )
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+                .foregroundStyle(Color(white: 0.96))
+                .tint(Theme.accent)
                 .focused($isNoteFocused)
                 .disabled(state.isSaving)
                 .onAppear {
@@ -173,36 +293,120 @@ struct OverlayView: View {
                         onSave()
                     }
                 }
-
-            if let error = state.error {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack(spacing: 8) {
+                if let error = state.error {
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.danger)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 4)
+
                 if state.isSaving {
                     ProgressView()
                         .controlSize(.small)
+                        .scaleEffect(0.75)
                 }
-                Spacer()
-                Button("Cancel") {
-                    onCancelDraft()
-                }
-                .disabled(state.isSaving)
 
-                Button("Save") {
-                    onSave()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(state.isSaving || trimmedNote.isEmpty)
+                OverlayCapsuleButton(
+                    title: "Cancel",
+                    style: .secondary,
+                    isDisabled: state.isSaving,
+                    action: onCancelDraft
+                )
+
+                OverlayCapsuleButton(
+                    title: "Save",
+                    style: .prominent,
+                    isDisabled: state.isSaving || trimmedNote.isEmpty,
+                    action: onSave
+                )
             }
         }
-        .padding(10)
+        .padding(12)
         .frame(width: Self.cardWidth)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Theme.overlayHUD.opacity(0.95))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.16), Color.white.opacity(0.06)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: .black.opacity(0.34), radius: 16, y: 6)
+        .environment(\.colorScheme, .dark)
+        .pointerStyle(.default)
         .offset(x: cardX, y: cardY)
+    }
+}
+
+private struct OverlayCapsuleButton: View {
+    enum Style {
+        case secondary
+        case prominent
+    }
+
+    let title: LocalizedStringKey
+    let style: Style
+    let isDisabled: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    private var fillColor: Color {
+        switch style {
+        case .secondary:
+            isHovering && !isDisabled
+                ? Color.white.opacity(0.15)
+                : Color.white.opacity(0.09)
+        case .prominent:
+            isHovering && !isDisabled
+                ? Theme.accentHover
+                : Theme.accent
+        }
+    }
+
+    private var textColor: Color {
+        switch style {
+        case .secondary:
+            Color(white: 0.88)
+        case .prominent:
+            Theme.onAccent
+        }
+    }
+
+    private var fontWeight: Font.Weight {
+        switch style {
+        case .secondary:
+            .medium
+        case .prominent:
+            .semibold
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: fontWeight))
+                .foregroundStyle(textColor)
+                .padding(.horizontal, style == .prominent ? 14 : 12)
+                .frame(height: 26)
+                .background(fillColor, in: Capsule())
+                .opacity(isDisabled ? 0.45 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { isHovering = $0 }
     }
 }

@@ -5,6 +5,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = iconImage
+        }
+
         MainMenu.install(target: self)
 
         let store: FragmentStore
@@ -26,14 +31,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appModel = AppModel(store: store, preferences: preferences)
         self.model = appModel
         appModel.start()
+        appModel.openTray()
 
         if !ScreenRecordingPermission.isGranted {
-            appModel.openSettings()
+            appModel.openSettings(tab: .permissions)
         }
     }
 
+    @objc func newCapture(_ sender: Any?) {
+        if let tray = TrayController.shared {
+            tray.startCapture()
+        } else {
+            model?.startMarking()
+        }
+    }
+
+    @objc func openMainWindow(_ sender: Any?) {
+        model?.openTray()
+    }
+
     @objc func openSettings(_ sender: Any?) {
-        model?.openSettings()
+        model?.toggleSettings()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard model?.isMarking != true else { return false }
+        let hasVisibleTitledWindow = sender.windows.contains {
+            $0.isVisible && $0.styleMask.contains(.titled)
+        }
+        if !flag || !hasVisibleTitledWindow {
+            model?.openTray()
+        }
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -47,50 +47,86 @@ private final class RecorderSession {
 
 struct ShortcutRecorder: View {
     @Binding var shortcut: Shortcut
+    @Environment(\.isEnabled) private var isEnabled
     @State private var session = RecorderSession()
+    @State private var isHovered = false
+
+    private let keycapShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Button {
-                if session.isRecording {
-                    session.stop()
-                } else {
-                    session.start { newShortcut in
-                        shortcut = newShortcut
-                    }
-                }
-            } label: {
-                Group {
+            HStack(spacing: 6) {
+                Button {
                     if session.isRecording {
-                        Text("Type a shortcut…")
-                            .foregroundStyle(Color.accentColor)
+                        session.stop()
                     } else {
-                        Text(shortcut.displayString)
-                            .fontDesign(.monospaced)
+                        session.start { newShortcut in
+                            shortcut = newShortcut
+                        }
+                    }
+                } label: {
+                    Group {
+                        if session.isRecording {
+                            Text("Type a shortcut…")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Theme.accent)
+                        } else {
+                            Text(shortcut.displayString)
+                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Theme.inkPrimary)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 128, minHeight: 28, maxHeight: 28)
+                    .background(keycapShape.fill(keycapFill))
+                    .overlay(
+                        keycapShape.strokeBorder(
+                            session.isRecording ? Theme.accent : Theme.hairlineStrong,
+                            lineWidth: 1
+                        )
+                    )
+                    .contentShape(keycapShape)
+                }
+                .buttonStyle(.plain)
+                .onHover { isHovered = $0 }
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+                .animation(.easeOut(duration: 0.12), value: session.isRecording)
+
+                if shortcut != .defaultMark && !session.isRecording {
+                    MarkodeIconButton(
+                        systemName: "arrow.counterclockwise",
+                        size: 26,
+                        help: String(localized: "Reset shortcut")
+                    ) {
+                        session.warning = nil
+                        shortcut = .defaultMark
                     }
                 }
-                .font(.callout.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(session.isRecording ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.14))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(session.isRecording ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: 1)
-                )
             }
-            .buttonStyle(.plain)
 
             if let warning = session.warning {
                 Text(warning)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.statusWarning)
+            }
+        }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled {
+                session.stop()
             }
         }
         .onDisappear {
             session.stop()
+        }
+    }
+
+    private var keycapFill: Color {
+        if session.isRecording {
+            Theme.accentSoft
+        } else if isHovered {
+            Theme.controlHover
+        } else {
+            Theme.controlFill
         }
     }
 }

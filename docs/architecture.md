@@ -27,7 +27,7 @@
                          |
                          v
         +----------------------------------+
-        |  DeliveryPlan + BundleExporter   |  (overview-k.png, crop-n.png, prompt.md, manifest.json)
+        |  DeliveryPlan + BundleExporter   |  (overview-k.png, crop-n.png, sheet-s.png, prompt.md, manifest.json)
         +----------------------------------+
                     /          \
                    v            v
@@ -41,8 +41,8 @@
 
 | Layer | Target | Responsibilities | Allowed Frameworks |
 | --- | --- | --- | --- |
-| Core | `MarkodeCore` (`Packages/MarkodeCore`) | Pixel geometry & 3×3 region hints (`Geometry`), session & fragment models (`CaptureSession`, `Fragment`), atomic persistence (`FragmentStore`), PNG I/O, cropping & numbered overview rendering (`ImageRendering`), attachment budgeting (`DeliveryPlan`), `zh-Hans`/`en` prompt formatting (`PromptComposer`), bundle export (`BundleExporter`), Tivano Local Control wire framing, `AF_UNIX` socket validation, and client (`TivanoWire`, `TivanoSocket`, `TivanoClient`) | `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, `Darwin` |
-| App | `Markode` (`Markode/`) | App lifecycle & preferences (`App/`), display freeze frame, window list snapshot, Vision OCR & full-screen annotation overlay (`Capture/`), Carbon global shortcut, menu-bar status item & optional floating trigger (`Entry/`), staging tray UI (`Tray/`), delivery orchestration & clipboard fallback (`Delivery/`), settings UI (`Settings/`) | `MarkodeCore`, `AppKit`, `SwiftUI`, `ScreenCaptureKit`, `Vision`, `Carbon` |
+| Core | `MarkodeCore` (`Packages/MarkodeCore`) | Pixel geometry & 3×3 region hints (`Geometry`), session & fragment models (`CaptureSession`, `Fragment`), atomic persistence & retention pruning (`FragmentStore`), PNG I/O, cropping, numbered overview & contact-sheet rendering (`ImageRendering`), attachment budgeting & contact-sheet packing (`DeliveryPlan`), `zh-Hans`/`en` prompt formatting (`PromptComposer`), bundle export (`BundleExporter`), Tivano Local Control wire framing, `AF_UNIX` socket validation, and client (`TivanoWire`, `TivanoSocket`, `TivanoClient`) | `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, `Darwin` |
+| App | `Markode` (`Markode/`) | App lifecycle & preferences (`App/`), main window with staged/delivered sidebar and fragment grid (`Main/`, hosted by `Tray/TrayController`), display freeze frame, window list snapshot, Vision OCR & full-screen annotation overlay (`Capture/`), Carbon global shortcut, menu-bar status item & optional floating trigger (`Entry/`), staging tray UI (`Tray/`), delivery orchestration & clipboard fallback (`Delivery/`), settings UI (`Settings/`) | `MarkodeCore`, `AppKit`, `SwiftUI`, `ScreenCaptureKit`, `Vision`, `Carbon` |
 
 `Markode` depends on `MarkodeCore`; `MarkodeCore` has no knowledge of the UI layer.
 
@@ -55,18 +55,20 @@
 3. `OverlayController` covers the display with a borderless window showing the frozen frame so hover states and transient popovers remain visible while marking.
 4. When the user drags a box, types a note, and presses `Return`:
    - On the first committed box of the capture, the app writes the full frozen PNG via `FragmentStore.addSession(_:framePNG:)`.
-   - `ImageRendering.crop` extracts a clean padded close-up from the unmarked frame; `TextRecognizer` runs on-device Vision OCR in and around the box (at most 8 lines); `CaptureSession.window(containing:)` and `RegionHint.locate(_:in:)` resolve window and 3×3 region metadata.
-   - `FragmentStore.addFragment(...)` assigns a monotonically increasing `#number`, writes `crop.png`, and atomically updates `pool.json`.
+   - `ImageRendering.crop` extracts a clean padded close-up from the unmarked frame; `CaptureSession.window(containing:)` and `RegionHint.locate(_:in:)` resolve window and 3×3 region metadata.
+   - `FragmentStore.addFragment(in:framePNG:...)` stores the session with its first fragment, assigns a monotonically increasing `#number`, writes `crop.png`, and atomically updates `pool.json`; the overlay does not wait for OCR.
+   - Afterwards a background task runs on-device Vision OCR in and around the box (at most 8 lines) and fills `nearbyText` via `FragmentStore.updateNearbyText(_:lines:)`. `TextRecognizer.warmUp()` loads the Vision models at launch, since the first accurate zh-Hans/en request in a process cold-loads them (measured at about 21 s).
 5. Pressing `Esc` closes the overlay; committed fragments persist in the staging tray across restarts.
 
 ### 2. Delivery
 
 1. In the tray, the user selects staged fragments and triggers **Send to Tivano** or **Copy as Text**.
-2. `DeliveryPlan.make(fragments:sessions:attachmentBudget:)` orders items by `(session.createdAt, fragment.createdAt, fragment.number)`, assigns delivery-local numbers `1…n`, builds one overview per used session (`overview-<k>.png`) plus one close-up per item (`crop-<n>.png`), and assigns attachment slots to overviews first and crops second (`attachmentBudget = 8` for Tivano, `0` for plain text copy).
-3. `BundleExporter.export(_:store:language:now:)` creates a unique bundle folder, renders downscaled annotated overviews (`maxLongSide = 2560`) with `#FF3B30` boxes and pill badges, copies close-up crops, writes `prompt.md`, and writes `manifest.json` (`markode.bundle/1`). On any error after directory creation, the incomplete bundle directory is removed.
+2. `DeliveryPlan.make(fragments:sessions:attachmentBudget:)` orders items by `(session.createdAt, fragment.createdAt, fragment.number)`, assigns delivery-local numbers `1…n`, builds one overview per used session (`overview-<k>.png`) plus one close-up per item (`crop-<n>.png`), and assigns attachment slots to overviews first and crops second (`attachmentBudget = 8` for Tivano, `0` for plain text copy). When overviews and close-ups exceed the budget but at least one slot remains after the overviews, the plan keeps as many close-ups as possible as their own attachments and packs the rest, in order, onto contact sheets (`sheet-<s>.png`, at most `DeliveryPlan.maxCropsPerSheet = 6` close-ups each). Close-ups not attached on their own stay in the bundle and are listed by path.
+3. `BundleExporter.export(_:store:language:now:)` creates a unique bundle folder, renders downscaled annotated overviews (`maxLongSide = 2560`) with `#FF3B30` boxes and pill badges, copies close-up crops, renders contact sheets (numbered close-ups in a grid on a light gray sheet, also `maxLongSide = 2560`), writes the full details (`PromptComposer.compose`: per-item window, region, nearby text, attached image order, and all image paths) to `annotations.md`, writes the short draft text actually sent (`PromptComposer.composeDraft`: header, one `#n note` line per item, and the path of `annotations.md`) to `prompt.md`, and writes `manifest.json` (`markode.bundle/1`). On any error after directory creation, the incomplete bundle directory is removed.
 4. For **Send to Tivano**, `DeliveryCoordinator` probes/connects via `TivanoClient`:
-   - If a running Tivano advertises `draftAppend`, Markode sends `draftAppend` with `promptText` and `attachmentURLs`, marks the fragments `.delivered`, and activates Tivano's composer.
-   - If Tivano is not running or does not yet advertise `draftAppend`, Markode copies a clipboard-ready prompt (with backticked absolute file paths) and informs the user.
+   - If a running Tivano advertises `draftAppend`, Markode yields activation to that edition when **Bring Tivano to the front after sending** is on, sends `draftAppend` with `promptText` and `attachmentURLs`, and marks the fragments `.delivered` only when Tivano answers `state: "ended"`. A `bounds` / `attachment_room=<n>` rejection re-plans once with budget `n` and deletes the rejected bundle.
+   - If Tivano is not running or does not yet advertise `draftAppend`, Markode deletes any bundle it exported for Tivano, copies a clipboard-ready prompt (with backticked absolute file paths), and informs the user.
+5. At launch, hourly while running, after every delivery, and when the setting changes, `AppModel.applyRetention()` runs the auto-discard policy, pruning staged fragments, delivered fragments, and exported bundles older than the configured period (see [Store Layout](#store-layout)); when set to never, pruning is skipped. It waits while a delivery is in flight, and capture adds a new session together with its first fragment in one store call (`FragmentStore.addFragment(in:framePNG:...)`), so pruning never removes either.
 
 ## Store Layout
 
@@ -80,19 +82,25 @@ Root directory: `~/Library/Application Support/Markode/`
   fragments/<FRAGMENT-UUID>/crop.png          # clean padded close-up for one fragment
   bundles/<yyyyMMdd-HHmmss-xxxxxx>/           # immutable export created per delivery
     manifest.json                             # schema "markode.bundle/1"
-    prompt.md                                 # exact prompt text
+    prompt.md                                 # short draft text that was sent or copied
+    annotations.md                            # full details the draft points to
     overview-1.png …                          # downscaled frames with numbered red boxes
     crop-1.png …                              # clean close-ups matching delivery numbers 1…n
+    sheet-1.png …                             # contact sheets, only when close-ups exceed the attachment budget
 ```
 
 Deleting fragments removes `fragments/<id>/` and garbage-collects any `CaptureSession` (and its `sessions/<id>/` directory) that no longer has remaining fragments.
+
+**Retention (Auto-discard)**: `FragmentStore.prune(before:)` deletes staged fragments whose `createdAt`, delivered fragments whose `deliveredAt` (falling back to `createdAt`), and exported bundle folders whose creation date (falling back to content modification date) are older than the period chosen in Settings (1 day, 3 days, 7 days by default on fresh installs, or never; existing installations migrate to `never` until explicitly changed), along with any sessions left empty. **Delete Exported Bundles…** removes every bundle folder at once (`FragmentStore.deleteAllBundles()`); agents can then no longer open images that earlier drafts referenced by path.
+
+**Bundle schema note (2026-11-30)**: `markode.bundle/1` gained two additive fields without a version bump: the image `kind` `"sheet"` and the optional item key `sheet` (the contact sheet that shows the item's close-up). Readers must ignore unknown kinds and keys.
 
 ## Coordinate Spaces
 
 - **Core storage (`PixelRect`, `PixelSize`)**: Integer frame pixels with origin `(0, 0)` at the **top-left** of the captured display frame; `x` grows right, `y` grows downward.
 - **AppKit overlay view points → frame pixels**: Convert view points (after normalizing to top-left) with `pixel = point × session.scale`.
 - **`CGWindowList` global screen points → frame pixels**: `(windowBounds.origin − CGDisplayBounds(display).origin) × session.scale`. Windows extending past the display edge keep negative/overflowing coordinates in `WindowContext.frame`.
-- **CoreGraphics bitmap context (`ImageRendering.annotatedOverview`)**: CoreGraphics uses a bottom-left origin (`y` upward), so `ImageRendering` flips each scaled box vertically via `cgY = canvasHeight − (scaledY + scaledHeight)` when stroking boxes and placing number badges.
+- **CoreGraphics bitmap context (`ImageRendering.annotatedOverview`, `ImageRendering.contactSheet`)**: CoreGraphics uses a bottom-left origin (`y` upward), so `ImageRendering` flips each scaled box vertically via `cgY = canvasHeight − (scaledY + scaledHeight)` when stroking boxes and placing number badges.
 
 ## Concurrency Model
 
@@ -104,7 +112,7 @@ Deleting fragments removes `fragments/<id>/` and garbage-collects any `CaptureSe
 ## Privacy
 
 - Markode makes zero network connections and collects no analytics.
-- Full display frames can contain unrelated sensitive content. They live exclusively under `~/Library/Application Support/Markode/sessions/` until their fragments are deleted, and only exported bundles leave the store when the user explicitly delivers or copies items.
+- Full display frames can contain unrelated sensitive content. They live exclusively under `~/Library/Application Support/Markode/sessions/` until their fragments are deleted or pruned by the retention policy, and only exported bundles leave the store when the user explicitly delivers or copies items.
 
 ## Extension Seams (Phase 2)
 

@@ -164,4 +164,334 @@ struct PromptComposerTests {
         #expect(PromptLanguage.preferred(from: ["en-US", "zh-Hans"]) == .en)
         #expect(PromptLanguage.preferred(from: []) == .en)
     }
+
+    @Test
+    func sheetImageLinesInZhAndEn() {
+        let session = CaptureSession(
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            frontmostApp: AppContext(name: "Safari", bundleID: "com.apple.Safari"),
+            frameSize: PixelSize(width: 1200, height: 800),
+            scale: 2.0,
+            windows: []
+        )
+        let f1 = Fragment(
+            sessionID: session.id,
+            number: 1,
+            rect: PixelRect(x: 10, y: 10, width: 20, height: 20),
+            note: "First",
+            window: nil,
+            region: nil,
+            nearbyText: []
+        )
+        let f2 = Fragment(
+            sessionID: session.id,
+            number: 2,
+            rect: PixelRect(x: 40, y: 40, width: 20, height: 20),
+            note: "Second",
+            window: nil,
+            region: nil,
+            nearbyText: []
+        )
+
+        let plan = DeliveryPlan(
+            items: [
+                DeliveryItem(number: 1, fragment: f1),
+                DeliveryItem(number: 2, fragment: f2),
+            ],
+            sessions: [session],
+            images: [
+                DeliveryImage(
+                    kind: .overview,
+                    fileName: "overview-1.png",
+                    sessionID: session.id,
+                    numbers: [1, 2],
+                    attached: true
+                ),
+                DeliveryImage(
+                    kind: .sheet,
+                    fileName: "sheet-1.png",
+                    sessionID: session.id,
+                    numbers: [1, 2],
+                    attached: true
+                ),
+                DeliveryImage(
+                    kind: .crop,
+                    fileName: "crop-1.png",
+                    sessionID: session.id,
+                    numbers: [1],
+                    attached: false
+                ),
+                DeliveryImage(
+                    kind: .crop,
+                    fileName: "crop-2.png",
+                    sessionID: session.id,
+                    numbers: [2],
+                    attached: false
+                ),
+                DeliveryImage(
+                    kind: .sheet,
+                    fileName: "sheet-2.png",
+                    sessionID: session.id,
+                    numbers: [1, 2],
+                    attached: false
+                ),
+            ]
+        )
+        let bundleDir = URL(fileURLWithPath: "/tmp/markode-sheet-prompt", isDirectory: true)
+
+        let zh = PromptComposer.compose(plan: plan, bundleDirectory: bundleDir, language: .zhHans)
+        #expect(zh.contains("2. #1–#2 局部原图合集"))
+        #expect(zh.contains("- #1–#2 局部原图合集：`/tmp/markode-sheet-prompt/sheet-2.png`"))
+
+        let en = PromptComposer.compose(plan: plan, bundleDirectory: bundleDir, language: .en)
+        #expect(en.contains("2. Close-ups of #1–#2 on one sheet"))
+        #expect(en.contains("- Close-ups of #1–#2 on one sheet: `/tmp/markode-sheet-prompt/sheet-2.png`"))
+    }
+
+    @Test
+    func composeDraftSingleAndThreeItemsInZhAndEn() {
+        let session = CaptureSession(
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            frontmostApp: AppContext(name: "Finder", bundleID: "com.apple.finder"),
+            frameSize: PixelSize(width: 1440, height: 900),
+            scale: 2.0,
+            windows: []
+        )
+        let win = WindowContext(
+            windowID: 10,
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            title: "Pricing",
+            frame: PixelRect(x: 0, y: 0, width: 1200, height: 800)
+        )
+
+        let f1 = Fragment(
+            sessionID: session.id,
+            number: 1,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_001),
+            rect: PixelRect(x: 900, y: 50, width: 100, height: 40),
+            note: "  按钮文字\n  太小\t了  ",
+            window: win,
+            region: .topRight,
+            nearbyText: ["Pro", "$29/mo", "Start"]
+        )
+        let f2 = Fragment(
+            sessionID: session.id,
+            number: 2,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_002),
+            rect: PixelRect(x: 100, y: 400, width: 80, height: 40),
+            note: "  \n\t ",
+            window: nil,
+            region: .left,
+            nearbyText: ["SidebarOCR"]
+        )
+        let f3 = Fragment(
+            sessionID: session.id,
+            number: 3,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_003),
+            rect: PixelRect(x: 500, y: 500, width: 80, height: 40),
+            note: "Align\r\nbaseline",
+            window: nil,
+            region: nil,
+            nearbyText: ["FooterOCR"]
+        )
+
+        let detailsURL = URL(
+            fileURLWithPath: "/tmp/markode-bundle-test/annotations.md",
+            isDirectory: false
+        )
+
+        // 1 item: k == 1 (1 attached image) and k == 0 (no attached images)
+        let singleAttachedPlan = DeliveryPlan(
+            items: [DeliveryItem(number: 1, fragment: f1)],
+            sessions: [session],
+            images: [
+                DeliveryImage(
+                    kind: .overview,
+                    fileName: "overview-1.png",
+                    sessionID: session.id,
+                    numbers: [1],
+                    attached: true
+                ),
+                DeliveryImage(
+                    kind: .crop,
+                    fileName: "crop-1.png",
+                    sessionID: session.id,
+                    numbers: [1],
+                    attached: false
+                ),
+            ]
+        )
+        let singleUnattachedPlan = DeliveryPlan.make(
+            fragments: [f1],
+            sessions: [session],
+            attachmentBudget: 0
+        )
+
+        let zhSingleAttached = PromptComposer.composeDraft(
+            plan: singleAttachedPlan,
+            detailsURL: detailsURL,
+            language: .zhHans
+        )
+        #expect(
+            zhSingleAttached == """
+            请按下面 1 处界面标注修改，编号对应截图中的红框：
+            #1 按钮文字 太小 了
+            附图 1 张；每张图的内容、窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        let enSingleAttached = PromptComposer.composeDraft(
+            plan: singleAttachedPlan,
+            detailsURL: detailsURL,
+            language: .en
+        )
+        #expect(
+            enSingleAttached == """
+            Please make this UI change. The number matches the red box in the screenshots:
+            #1 按钮文字 太小 了
+            1 image attached. What it shows, windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        let zhSingleZero = PromptComposer.composeDraft(
+            plan: singleUnattachedPlan,
+            detailsURL: detailsURL,
+            language: .zhHans
+        )
+        #expect(
+            zhSingleZero == """
+            请按下面 1 处界面标注修改，编号对应截图中的红框：
+            #1 按钮文字 太小 了
+            截图未附上；窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        let enSingleZero = PromptComposer.composeDraft(
+            plan: singleUnattachedPlan,
+            detailsURL: detailsURL,
+            language: .en
+        )
+        #expect(
+            enSingleZero == """
+            Please make this UI change. The number matches the red box in the screenshots:
+            #1 按钮文字 太小 了
+            Screenshots aren't attached. Windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        // 3 items: k == 2 (k > 1) and k == 0
+        let threeAttachedPlan = DeliveryPlan(
+            items: [
+                DeliveryItem(number: 1, fragment: f1),
+                DeliveryItem(number: 2, fragment: f2),
+                DeliveryItem(number: 3, fragment: f3),
+            ],
+            sessions: [session],
+            images: [
+                DeliveryImage(
+                    kind: .overview,
+                    fileName: "overview-1.png",
+                    sessionID: session.id,
+                    numbers: [1, 2, 3],
+                    attached: true
+                ),
+                DeliveryImage(
+                    kind: .crop,
+                    fileName: "crop-1.png",
+                    sessionID: session.id,
+                    numbers: [1],
+                    attached: true
+                ),
+                DeliveryImage(
+                    kind: .crop,
+                    fileName: "crop-3.png",
+                    sessionID: session.id,
+                    numbers: [3],
+                    attached: false
+                ),
+            ]
+        )
+        let threeUnattachedPlan = DeliveryPlan.make(
+            fragments: [f1, f2, f3],
+            sessions: [session],
+            attachmentBudget: 0
+        )
+
+        let zhThreeAttached = PromptComposer.composeDraft(
+            plan: threeAttachedPlan,
+            detailsURL: detailsURL,
+            language: .zhHans
+        )
+        #expect(
+            zhThreeAttached == """
+            请按下面 3 处界面标注修改，编号对应截图中的红框：
+            #1 按钮文字 太小 了
+            #2 （未填写备注，见截图）
+            #3 Align baseline
+            附图 2 张；每张图的内容、窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        let enThreeAttached = PromptComposer.composeDraft(
+            plan: threeAttachedPlan,
+            detailsURL: detailsURL,
+            language: .en
+        )
+        #expect(
+            enThreeAttached == """
+            Please make these 3 UI changes. Numbers match the red boxes in the screenshots:
+            #1 按钮文字 太小 了
+            #2 (no note; see the screenshot)
+            #3 Align baseline
+            2 images attached. What each shows, windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        let zhThreeZero = PromptComposer.composeDraft(
+            plan: threeUnattachedPlan,
+            detailsURL: detailsURL,
+            language: .zhHans
+        )
+        #expect(
+            zhThreeZero == """
+            请按下面 3 处界面标注修改，编号对应截图中的红框：
+            #1 按钮文字 太小 了
+            #2 （未填写备注，见截图）
+            #3 Align baseline
+            截图未附上；窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        let enThreeZero = PromptComposer.composeDraft(
+            plan: threeUnattachedPlan,
+            detailsURL: detailsURL,
+            language: .en
+        )
+        #expect(
+            enThreeZero == """
+            Please make these 3 UI changes. Numbers match the red boxes in the screenshots:
+            #1 按钮文字 太小 了
+            #2 (no note; see the screenshot)
+            #3 Align baseline
+            Screenshots aren't attached. Windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+            """
+        )
+
+        let allDrafts = [
+            zhSingleAttached,
+            enSingleAttached,
+            zhSingleZero,
+            enSingleZero,
+            zhThreeAttached,
+            enThreeAttached,
+            zhThreeZero,
+            enThreeZero,
+        ]
+        for draft in allDrafts {
+            for ocrToken in ["Pro", "$29/mo", "Start", "SidebarOCR", "FooterOCR"] {
+                #expect(!draft.contains(ocrToken))
+            }
+        }
+    }
 }

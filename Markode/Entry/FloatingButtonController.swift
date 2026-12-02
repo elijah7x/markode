@@ -1,24 +1,35 @@
 import AppKit
+import Observation
 import SwiftUI
+
+@Observable
+private final class FloatingButtonInteraction {
+    var isHovering: Bool = false
+    var isPressed: Bool = false
+}
 
 private struct FloatingButtonContentView: View {
     let model: AppModel
+    let interaction: FloatingButtonInteraction
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Circle()
-                .fill(.regularMaterial)
+                .fill(interaction.isHovering ? Theme.cardHover : Theme.traySurface)
                 .overlay(
                     Circle()
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                        .strokeBorder(Theme.hairlineStrong, lineWidth: 1)
                 )
-                .frame(width: 38, height: 38)
                 .overlay {
-                    Image(systemName: "viewfinder")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
+                    SwallowIcon.SwallowMarkShape()
+                        .fill(Theme.inkPrimary)
+                        .frame(width: 18, height: 18)
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: 38, height: 38)
+                .scaleEffect(interaction.isPressed ? 0.93 : (interaction.isHovering ? 1.03 : 1.0))
+                .animation(.snappy(duration: 0.16), value: interaction.isHovering)
+                .animation(.snappy(duration: 0.16), value: interaction.isPressed)
+                .frame(width: 48, height: 48)
 
             if model.stagedCount > 0 {
                 Text("\(model.stagedCount)")
@@ -26,16 +37,18 @@ private struct FloatingButtonContentView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(Color.red, in: Capsule())
+                    .background(Theme.markCoral, in: Capsule())
                     .offset(x: -1, y: 1)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 48, height: 48)
     }
 }
 
 private final class FloatingButtonHostView: NSView {
     private weak var model: AppModel?
+    private let interaction = FloatingButtonInteraction()
+    private var hoverTrackingArea: NSTrackingArea?
     private var initialMouseScreen: NSPoint = .zero
     private var initialWindowOrigin: NSPoint = .zero
     private var didDrag = false
@@ -44,7 +57,9 @@ private final class FloatingButtonHostView: NSView {
         self.model = model
         super.init(frame: frame)
 
-        let hostingView = NSHostingView(rootView: FloatingButtonContentView(model: model))
+        let hostingView = NSHostingView(
+            rootView: FloatingButtonContentView(model: model, interaction: interaction)
+        )
         hostingView.frame = bounds
         hostingView.autoresizingMask = [.width, .height]
         addSubview(hostingView)
@@ -55,6 +70,26 @@ private final class FloatingButtonHostView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func resetInteraction() {
+        interaction.isHovering = false
+        interaction.isPressed = false
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         bounds.contains(point) ? self : nil
     }
@@ -63,10 +98,19 @@ private final class FloatingButtonHostView: NSView {
         true
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        interaction.isHovering = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        interaction.isHovering = false
+    }
+
     override func mouseDown(with event: NSEvent) {
         initialMouseScreen = NSEvent.mouseLocation
         initialWindowOrigin = window?.frame.origin ?? .zero
         didDrag = false
+        interaction.isPressed = true
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -75,6 +119,7 @@ private final class FloatingButtonHostView: NSView {
         let dy = current.y - initialMouseScreen.y
         if hypot(dx, dy) > 3 {
             didDrag = true
+            interaction.isPressed = false
         }
         if didDrag {
             window?.setFrameOrigin(
@@ -87,6 +132,10 @@ private final class FloatingButtonHostView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        interaction.isPressed = false
+        let localPoint = convert(event.locationInWindow, from: nil)
+        interaction.isHovering = bounds.contains(localPoint)
+
         if didDrag {
             if let origin = window?.frame.origin {
                 model?.preferences.floatingButtonOrigin = origin
@@ -98,6 +147,7 @@ private final class FloatingButtonHostView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        interaction.isPressed = false
         let menu = NSMenu()
 
         let markItem = NSMenuItem(
@@ -109,7 +159,7 @@ private final class FloatingButtonHostView: NSView {
         menu.addItem(markItem)
 
         let trayItem = NSMenuItem(
-            title: String(localized: "Open Tray"),
+            title: String(localized: "Open Markode"),
             action: #selector(openTray(_:)),
             keyEquivalent: ""
         )
@@ -145,7 +195,7 @@ private final class FloatingButtonHostView: NSView {
 }
 
 final class FloatingButtonController {
-    private static let buttonSize = NSSize(width: 44, height: 44)
+    private static let buttonSize = NSSize(width: 48, height: 48)
     private static let defaultInset: CGFloat = 24
 
     private weak var model: AppModel?
@@ -162,6 +212,9 @@ final class FloatingButtonController {
     }
 
     func hide() {
+        if let hostView = panel?.contentView as? FloatingButtonHostView {
+            hostView.resetInteraction()
+        }
         panel?.orderOut(nil)
     }
 

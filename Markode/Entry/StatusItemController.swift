@@ -11,12 +11,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         super.init()
 
         if let button = statusItem.button {
-            let image = NSImage(
-                systemSymbolName: "viewfinder",
-                accessibilityDescription: String(localized: "Markode")
-            )
-            image?.isTemplate = true
-            button.image = image
+            button.image = SwallowIcon.menuBarTemplateImage(size: 18)
+            button.image?.accessibilityDescription = String(localized: "Markode")
         }
 
         menu.delegate = self
@@ -28,20 +24,35 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard let model else { return }
 
         let markBase = String(localized: "Mark Screen")
-        let markTitle = model.preferences.hotkeyEnabled
-            ? "\(markBase)  \(model.preferences.hotkey.displayString)"
-            : markBase
-
-        let markItem = NSMenuItem(
-            title: markTitle,
-            action: #selector(markScreen(_:)),
-            keyEquivalent: ""
-        )
+        let markItem: NSMenuItem
+        if model.preferences.hotkeyEnabled {
+            let shortcut = model.preferences.hotkey
+            if let keyEquivalent = shortcut.menuKeyEquivalent {
+                markItem = NSMenuItem(
+                    title: markBase,
+                    action: #selector(markScreen(_:)),
+                    keyEquivalent: keyEquivalent
+                )
+                markItem.keyEquivalentModifierMask = shortcut.menuModifierMask
+            } else {
+                markItem = NSMenuItem(
+                    title: "\(markBase) (\(shortcut.displayString))",
+                    action: #selector(markScreen(_:)),
+                    keyEquivalent: ""
+                )
+            }
+        } else {
+            markItem = NSMenuItem(
+                title: markBase,
+                action: #selector(markScreen(_:)),
+                keyEquivalent: ""
+            )
+        }
         markItem.target = self
         menu.addItem(markItem)
 
         let trayItem = NSMenuItem(
-            title: String(localized: "Open Tray (\(model.stagedCount))"),
+            title: String(localized: "Open Markode (\(model.stagedCount))"),
             action: #selector(openTray(_:)),
             keyEquivalent: ""
         )
@@ -76,5 +87,32 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func openSettings(_ sender: Any?) {
         model?.openSettings()
+    }
+}
+
+private extension Shortcut {
+    var menuKeyEquivalent: String? {
+        switch keyLabel {
+        case "Return":
+            return "\r"
+        case "Tab":
+            return "\t"
+        case "Space":
+            return " "
+        case "⌦", "←", "→", "↓", "↑":
+            return nil
+        default:
+            guard keyLabel.count == 1 else { return nil }
+            return keyLabel.lowercased()
+        }
+    }
+
+    var menuModifierMask: NSEvent.ModifierFlags {
+        var mask: NSEvent.ModifierFlags = []
+        if (modifiers & Self.controlBit) != 0 { mask.insert(.control) }
+        if (modifiers & Self.optionBit) != 0 { mask.insert(.option) }
+        if (modifiers & Self.shiftBit) != 0 { mask.insert(.shift) }
+        if (modifiers & Self.cmdBit) != 0 { mask.insert(.command) }
+        return mask
     }
 }

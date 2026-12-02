@@ -1,12 +1,55 @@
+import CoreGraphics
 import Foundation
 import MarkodeCore
 import Vision
 
 enum TextRecognizer {
-    static func nearbyText(in image: SendableImage, around rect: PixelRect) async -> [String] {
-        await Task.detached(priority: .userInitiated) {
+    static func warmUp() {
+        Task.detached(priority: .utility) {
+            Self.runWarmUp()
+        }
+    }
+
+    nonisolated static func nearbyText(in image: SendableImage, around rect: PixelRect) async -> [String] {
+        let priority = Task.currentPriority
+        return await Task.detached(priority: priority) {
             Self.recognize(in: image, around: rect)
         }.value
+    }
+
+    private nonisolated static func makeRequest() -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.usesLanguageCorrection = true
+        return request
+    }
+
+    private nonisolated static func runWarmUp() {
+        let width = 64
+        let height = 32
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else {
+            return
+        }
+        context.setFillColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let image = context.makeImage() else {
+            return
+        }
+
+        let request = makeRequest()
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        try? handler.perform([request])
     }
 
     private nonisolated static func recognize(in image: SendableImage, around rect: PixelRect) -> [String] {
@@ -18,10 +61,7 @@ enum TextRecognizer {
             return []
         }
 
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["zh-Hans", "en-US"]
-        request.usesLanguageCorrection = true
+        let request = makeRequest()
 
         let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
         do {

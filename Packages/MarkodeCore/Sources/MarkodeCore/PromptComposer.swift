@@ -83,6 +83,63 @@ public enum PromptComposer {
         return blocks.map { $0.joined(separator: "\n") }.joined(separator: "\n\n")
     }
 
+    public static func composeDraft(
+        plan: DeliveryPlan,
+        detailsURL: URL,
+        language: PromptLanguage
+    ) -> String {
+        let n = plan.items.count
+        var lines: [String] = []
+        lines.reserveCapacity(n + 2)
+
+        switch language {
+        case .zhHans:
+            lines.append("请按下面 \(n) 处界面标注修改，编号对应截图中的红框：")
+        case .en:
+            if n == 1 {
+                lines.append("Please make this UI change. The number matches the red box in the screenshots:")
+            } else {
+                lines.append("Please make these \(n) UI changes. Numbers match the red boxes in the screenshots:")
+            }
+        }
+
+        for item in plan.items {
+            let collapsed = item.fragment.note
+                .split(whereSeparator: \.isWhitespace)
+                .joined(separator: " ")
+            let noteText: String
+            if collapsed.isEmpty {
+                noteText = language == .zhHans
+                    ? "（未填写备注，见截图）"
+                    : "(no note; see the screenshot)"
+            } else {
+                noteText = collapsed
+            }
+            lines.append("#\(item.number) \(noteText)")
+        }
+
+        let k = plan.attachedImages.count
+        let path = detailsURL.path
+        switch language {
+        case .zhHans:
+            if k > 0 {
+                lines.append("附图 \(k) 张；每张图的内容、窗口与位置、附近文字和全部图片路径见：`\(path)`")
+            } else {
+                lines.append("截图未附上；窗口与位置、附近文字和全部图片路径见：`\(path)`")
+            }
+        case .en:
+            if k == 0 {
+                lines.append("Screenshots aren't attached. Windows, positions, nearby text and all image paths: `\(path)`")
+            } else if k == 1 {
+                lines.append("1 image attached. What it shows, windows, positions, nearby text and all image paths: `\(path)`")
+            } else {
+                lines.append("\(k) images attached. What each shows, windows, positions, nearby text and all image paths: `\(path)`")
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
     static func appDisplayName(
         for fragment: Fragment,
         session: CaptureSession?,
@@ -213,10 +270,14 @@ public enum PromptComposer {
             return "\(index). 定位图：\(nums) 在屏幕上的位置"
         case (.zhHans, .crop):
             return "\(index). \(nums) 局部原图"
+        case (.zhHans, .sheet):
+            return "\(index). \(nums) 局部原图合集"
         case (.en, .overview):
             return "\(index). Overview: where \(nums) are on screen"
         case (.en, .crop):
             return "\(index). Close-up of \(nums)"
+        case (.en, .sheet):
+            return "\(index). Close-ups of \(nums) on one sheet"
         }
     }
 
@@ -232,10 +293,14 @@ public enum PromptComposer {
             return "- 定位图 \(nums)：`\(path)`"
         case (.zhHans, .crop):
             return "- \(nums) 局部原图：`\(path)`"
+        case (.zhHans, .sheet):
+            return "- \(nums) 局部原图合集：`\(path)`"
         case (.en, .overview):
             return "- Overview \(nums): `\(path)`"
         case (.en, .crop):
             return "- Close-up of \(nums): `\(path)`"
+        case (.en, .sheet):
+            return "- Close-ups of \(nums) on one sheet: `\(path)`"
         }
     }
 }

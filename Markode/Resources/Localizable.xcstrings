@@ -51,12 +51,82 @@
         }
       }
     },
+    "%lld selected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选 %lld 项"
+          }
+        }
+      }
+    },
+    "1 Day" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 天"
+          }
+        }
+      }
+    },
+    "1 Week" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 周"
+          }
+        }
+      }
+    },
+    "3 Days" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 天"
+          }
+        }
+      }
+    },
+    "30 Days" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 天"
+          }
+        }
+      }
+    },
+    "7 Days" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 天"
+          }
+        }
+      }
+    },
     "About Markode" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "关于 Markode"
+          }
+        }
+      }
+    },
+    "Actions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作"
           }
         }
       }
@@ -71,12 +141,32 @@
         }
       }
     },
-    "All" : {
+    "Agents can no longer open screenshots that earlier drafts point to by path." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "全部"
+            "value" : "删除后，agent 将无法再打开此前草稿里按路径引用的截图。"
+          }
+        }
+      }
+    },
+    "Applies to both staged and delivered marks, plus exported bundles." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对未发送、已发送的标注及导出包均生效。"
+          }
+        }
+      }
+    },
+    "Auto-discard" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动丢弃"
           }
         }
       }
@@ -87,6 +177,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动"
+          }
+        }
+      }
+    },
+    "Back" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回"
+          }
+        }
+      }
+    },
+    "Back to Markode" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回主界面"
           }
         }
       }
@@ -117,6 +227,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在检查 Tivano…"
+          }
+        }
+      }
+    },
+    "Click New Capture to freeze the display and mark defects." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击“新建标注”定格屏幕并框选问题。"
+          }
+        }
+      }
+    },
+    "Confirm Delete" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认删除"
           }
         }
       }
@@ -157,6 +287,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制为文本"
+          }
+        }
+      }
+    },
+    "Couldn't clean up old items." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法清理旧条目。"
           }
         }
       }
@@ -241,6 +381,16 @@
         }
       }
     },
+    "Delete %lld selected marks?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要删除选中的 %lld 处标注吗？"
+          }
+        }
+      }
+    },
     "Delete Delivered Items" : {
       "localizations" : {
         "zh-Hans" : {
@@ -261,12 +411,52 @@
         }
       }
     },
+    "Delete Exported Bundles" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除已导出的包"
+          }
+        }
+      }
+    },
+    "Delete Exported Bundles…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除导出的标注包…"
+          }
+        }
+      }
+    },
     "Delete all delivered items?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "要删除全部已发送项吗？"
+          }
+        }
+      }
+    },
+    "Delete all exported bundles?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除所有导出的标注包？"
+          }
+        }
+      }
+    },
+    "Delivered" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已发送"
           }
         }
       }
@@ -281,6 +471,16 @@
         }
       }
     },
+    "Deselect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消全选"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "localizations" : {
         "zh-Hans" : {
@@ -291,12 +491,32 @@
         }
       }
     },
+    "Done (%lld)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成 (%lld)"
+          }
+        }
+      }
+    },
     "Draft language" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "草稿语言"
+          }
+        }
+      }
+    },
+    "Drag to mark" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖拽框选"
           }
         }
       }
@@ -321,12 +541,42 @@
         }
       }
     },
+    "Edit Note" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑备注"
+          }
+        }
+      }
+    },
     "Entry" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "入口"
+          }
+        }
+      }
+    },
+    "Finish" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成"
+          }
+        }
+      }
+    },
+    "Finish editing the sent message in Tivano first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在 Tivano 中完成对已发送消息的编辑。"
           }
         }
       }
@@ -347,6 +597,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跟随系统"
+          }
+        }
+      }
+    },
+    "Forever" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久"
           }
         }
       }
@@ -391,12 +651,32 @@
         }
       }
     },
+    "Home" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主界面"
+          }
+        }
+      }
+    },
     "If capture still fails after granting access, quit and reopen Markode." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "授权后若仍无法截屏，请退出并重新打开 Markode。"
+          }
+        }
+      }
+    },
+    "Keep delivered items and bundles" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留已发送条目和标注包"
           }
         }
       }
@@ -426,7 +706,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "标为待发送"
+            "value" : "标为暂存"
           }
         }
       }
@@ -451,22 +731,92 @@
         }
       }
     },
-    "Markode Tray" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Markode 暂存区"
-          }
-        }
-      }
-    },
     "Markode can't open its data folder." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Markode 无法打开数据文件夹。"
+          }
+        }
+      }
+    },
+    "Minimize" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最小化"
+          }
+        }
+      }
+    },
+    "Needs Screen Recording permission" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要屏幕录制权限"
+          }
+        }
+      }
+    },
+    "Never" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不自动丢弃"
+          }
+        }
+      }
+    },
+    "New Capture" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建标注"
+          }
+        }
+      }
+    },
+    "New Capture (%@)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建标注（%@）"
+          }
+        }
+      }
+    },
+    "New Capture (⌃⌥M)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建标注（⌃⌥M）"
+          }
+        }
+      }
+    },
+    "No delivered marks" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有已发送的标注"
+          }
+        }
+      }
+    },
+    "No staged marks" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有暂存的标注"
           }
         }
       }
@@ -501,12 +851,22 @@
         }
       }
     },
-    "Nothing marked yet" : {
+    "Open Markode" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "还没有标注内容"
+            "value" : "打开 Markode"
+          }
+        }
+      }
+    },
+    "Open Markode (%lld)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 Markode（%lld）"
           }
         }
       }
@@ -517,26 +877,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开系统设置"
-          }
-        }
-      }
-    },
-    "Open Tray" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开暂存区"
-          }
-        }
-      }
-    },
-    "Open Tray (%lld)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开暂存区（%lld）"
           }
         }
       }
@@ -571,12 +911,22 @@
         }
       }
     },
-    "Press %@ or choose Mark Screen in the menu bar." : {
+    "Press %@ or click New Capture to mark the screen." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按下 %@，或在菜单栏中选择“标注屏幕”。"
+            "value" : "按 %@ 或点击“新建标注”来框选屏幕。"
+          }
+        }
+      }
+    },
+    "Press ⌃⌥M or New Capture to mark the screen." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 ⌃⌥M 或点「新建标注」圈选屏幕。"
           }
         }
       }
@@ -631,7 +981,27 @@
         }
       }
     },
+    "Reset shortcut" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复默认快捷键"
+          }
+        }
+      }
+    },
     "Save" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存"
+          }
+        }
+      }
+    },
+    "Save mark" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -691,22 +1061,12 @@
         }
       }
     },
-    "Sends to %@ as a draft." : {
+    "Settings" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将作为草稿发送到 %@。"
-          }
-        }
-      }
-    },
-    "Sent" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已发送"
+            "value" : "设置"
           }
         }
       }
@@ -717,16 +1077,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置…"
-          }
-        }
-      }
-    },
-    "Show" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示"
           }
         }
       }
@@ -756,7 +1106,17 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "待发送"
+            "value" : "暂存"
+          }
+        }
+      }
+    },
+    "Staged items are never removed automatically." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂存中的条目不会被自动删除。"
           }
         }
       }
@@ -811,16 +1171,6 @@
         }
       }
     },
-    "This Tivano can't receive drafts yet. Send copies to the clipboard instead." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前 Tivano 暂不支持接收草稿，发送将改为复制到剪贴板。"
-          }
-        }
-      }
-    },
     "This chat is archived. Open an active chat in Tivano." : {
       "localizations" : {
         "zh-Hans" : {
@@ -831,12 +1181,32 @@
         }
       }
     },
+    "This chat's project is missing in Tivano. Open another chat." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此对话所属的项目在 Tivano 中已不存在，请打开其他对话。"
+          }
+        }
+      }
+    },
     "This removes delivered items and their saved screenshots from Markode." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这将从 Markode 中移除已发送项及其保存的截图。"
+          }
+        }
+      }
+    },
+    "This removes the selected marks and their saved screenshots from Markode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这将从 Markode 中移除所选标注及其保存的截图。"
           }
         }
       }
@@ -861,6 +1231,16 @@
         }
       }
     },
+    "Tivano Status" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tivano 状态"
+          }
+        }
+      }
+    },
     "Tivano can't add a draft to this chat. Open a regular chat." : {
       "localizations" : {
         "zh-Hans" : {
@@ -881,6 +1261,26 @@
         }
       }
     },
+    "Tivano didn't confirm the draft. Check the chat before sending again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tivano 未确认这份草稿。再次发送前，请先查看对话。"
+          }
+        }
+      }
+    },
+    "Tivano is busy. Try again in a moment." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tivano 正忙，请稍后再试。"
+          }
+        }
+      }
+    },
     "Tivano isn't running. Copied to the clipboard — paste it into the chat." : {
       "localizations" : {
         "zh-Hans" : {
@@ -891,32 +1291,12 @@
         }
       }
     },
-    "Tivano isn't running. Send copies to the clipboard instead." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tivano 未在运行，发送将改为复制到剪贴板。"
-          }
-        }
-      }
-    },
     "Tivano refused the draft (%@)." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tivano 拒绝了该草稿（%@）。"
-          }
-        }
-      }
-    },
-    "Tray" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂存区"
           }
         }
       }
@@ -971,92 +1351,22 @@
         }
       }
     },
-    "bottom" : {
+    "Window" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "底部"
+            "value" : "窗口"
           }
         }
       }
     },
-    "bottom-left" : {
+    "Zoom" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "左下"
-          }
-        }
-      }
-    },
-    "bottom-right" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "右下"
-          }
-        }
-      }
-    },
-    "center" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中部"
-          }
-        }
-      }
-    },
-    "left" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "左侧"
-          }
-        }
-      }
-    },
-    "right" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "右侧"
-          }
-        }
-      }
-    },
-    "top" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顶部"
-          }
-        }
-      }
-    },
-    "top-left" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "左上"
-          }
-        }
-      }
-    },
-    "top-right" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "右上"
+            "value" : "缩放"
           }
         }
       }

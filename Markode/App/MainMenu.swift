@@ -11,6 +11,14 @@ enum MainMenu {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        appMenu.addItem(.separator())
+        let newCaptureItem = NSMenuItem(
+            title: String(localized: "New Capture"),
+            action: #selector(AppDelegate.newCapture(_:)),
+            keyEquivalent: ""
+        )
+        newCaptureItem.target = target
+        appMenu.addItem(newCaptureItem)
         let settingsItem = NSMenuItem(
             title: String(localized: "Settings…"),
             action: #selector(AppDelegate.openSettings(_:)),
@@ -64,6 +72,30 @@ enum MainMenu {
         )
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
+
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: String(localized: "Window"))
+        windowMenu.addItem(
+            withTitle: String(localized: "Minimize"),
+            action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m"
+        )
+        windowMenu.addItem(
+            withTitle: String(localized: "Zoom"),
+            action: #selector(NSWindow.performZoom(_:)),
+            keyEquivalent: ""
+        )
+        windowMenu.addItem(.separator())
+        let markodeWindowItem = NSMenuItem(
+            title: String(localized: "Markode"),
+            action: #selector(AppDelegate.openMainWindow(_:)),
+            keyEquivalent: "0"
+        )
+        markodeWindowItem.target = target
+        windowMenu.addItem(markodeWindowItem)
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+        NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = mainMenu
     }

@@ -12,12 +12,13 @@ public struct DeliveryItem: Hashable, Sendable {
 }
 
 public enum DeliveryImageKind: String, Codable, Sendable {
-    case overview, crop
+    case overview, crop, sheet
 }
 
 public struct DeliveryImage: Hashable, Sendable {
     public var kind: DeliveryImageKind
-    /// "overview-<k>.png" (k = 1-based session order) or "crop-<n>.png" (n = delivery number).
+    /// "overview-<k>.png" (k = 1-based session order), "crop-<n>.png" (n = delivery number),
+    /// or "sheet-<s>.png" (s = 1-based sheet order; a sheet's `sessionID` is the session of its first close-up).
     public var fileName: String
     public var sessionID: UUID
     /// Delivery numbers visible in this image, ascending.
@@ -41,6 +42,8 @@ public struct DeliveryImage: Hashable, Sendable {
 }
 
 public struct DeliveryPlan: Equatable, Sendable {
+    public static let maxCropsPerSheet = 6
+
     public var items: [DeliveryItem]
     public var sessions: [CaptureSession]
     /// Attached images first, in attachment order; then path-only images.
@@ -128,12 +131,60 @@ public struct DeliveryPlan: Equatable, Sendable {
         }
 
         let budget = max(0, attachmentBudget)
-        var priorityList = overviews + crops
-        for index in priorityList.indices {
-            priorityList[index].attached = index < budget
+        let o = overviews.count
+        let n = crops.count
+
+        if o + n <= budget || budget <= o {
+            var priorityList = overviews + crops
+            for index in priorityList.indices {
+                priorityList[index].attached = index < budget
+            }
+
+            let orderedImages = priorityList.filter(\.attached) + priorityList.filter { !$0.attached }
+            return DeliveryPlan(items: items, sessions: usedSessions, images: orderedImages)
         }
 
-        let orderedImages = priorityList.filter(\.attached) + priorityList.filter { !$0.attached }
+        let slots = budget - o
+        let per = maxCropsPerSheet
+        let sheetCount = min(slots, (n - slots + per - 2) / (per - 1))
+        let singles = slots - sheetCount
+        let packed = min(n - singles, sheetCount * per)
+
+        let attachedOverviews: [DeliveryImage] = overviews.map { image in
+            var copy = image
+            copy.attached = true
+            return copy
+        }
+        let attachedSingles: [DeliveryImage] = crops[0..<singles].map { image in
+            var copy = image
+            copy.attached = true
+            return copy
+        }
+
+        let baseRunSize = packed / sheetCount
+        let extraCount = packed % sheetCount
+        var sheets: [DeliveryImage] = []
+        sheets.reserveCapacity(sheetCount)
+        var cursor = singles
+        for sheetIndex in 0..<sheetCount {
+            let runSize = baseRunSize + (sheetIndex < extraCount ? 1 : 0)
+            let runSlice = crops[cursor..<(cursor + runSize)]
+            let firstSessionID = crops[cursor].sessionID
+            let runNumbers = runSlice.flatMap(\.numbers)
+            sheets.append(
+                DeliveryImage(
+                    kind: .sheet,
+                    fileName: "sheet-\(sheetIndex + 1).png",
+                    sessionID: firstSessionID,
+                    numbers: runNumbers,
+                    attached: true
+                )
+            )
+            cursor += runSize
+        }
+
+        let pathOnlyCrops = Array(crops[singles..<n])
+        let orderedImages = attachedOverviews + attachedSingles + sheets + pathOnlyCrops
         return DeliveryPlan(items: items, sessions: usedSessions, images: orderedImages)
     }
 }

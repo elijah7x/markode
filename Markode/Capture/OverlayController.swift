@@ -12,14 +12,16 @@ nonisolated struct CommittedMark: Identifiable, Equatable, Sendable {
 @Observable
 final class OverlayState {
     let frame: FrozenFrame
+    var nextNumber: Int
     var committed: [CommittedMark] = []
     var draftRect: CGRect?
     var note: String = ""
     var isSaving: Bool = false
     var error: String?
 
-    init(frame: FrozenFrame) {
+    init(frame: FrozenFrame, nextNumber: Int = 1) {
         self.frame = frame
+        self.nextNumber = nextNumber
     }
 }
 
@@ -49,7 +51,10 @@ final class OverlayController {
             previousApp = nil
         }
 
-        let overlayState = OverlayState(frame: frame)
+        let overlayState = OverlayState(
+            frame: frame,
+            nextNumber: model?.snapshot.nextNumber ?? 1
+        )
         self.state = overlayState
 
         let overlayWindow = OverlayWindow(
@@ -157,6 +162,7 @@ final class OverlayController {
                         number: fragment.number
                     )
                 )
+                state.nextNumber = max(fragment.number + 1, model.snapshot.nextNumber)
                 state.draftRect = nil
                 state.note = ""
                 state.error = nil

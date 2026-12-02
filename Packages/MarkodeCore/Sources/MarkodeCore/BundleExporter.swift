@@ -1,8 +1,10 @@
+import CoreGraphics
 import Foundation
 
 public struct ExportedBundle: Equatable, Sendable {
     public var directory: URL
     public var manifestURL: URL
+    public var detailsURL: URL
     public var promptText: String
     /// plan.attachedImages order.
     public var attachmentURLs: [URL]
@@ -17,6 +19,11 @@ public enum BundleExporterError: Error, Equatable, Sendable {
     case io(String)
 }
 
+/// Schema `"markode.bundle/1"`.
+/// Migration note: keeping `"markode.bundle/1"` because adding image kind `"sheet"` and
+/// the optional item key `"sheet"` is strictly additive.
+/// The bundle also contains `annotations.md` (full details) and `prompt.md` (the short text
+/// that was sent); the manifest schema itself is unchanged.
 private struct BundleManifest: Codable, Sendable {
     var schema: String
     var createdAt: Date
@@ -38,6 +45,7 @@ private struct BundleManifestItem: Codable, Sendable {
     var nearbyText: [String]
     var overview: String
     var crop: String
+    var sheet: String?
 }
 
 private struct BundleManifestImage: Codable, Sendable {
@@ -108,7 +116,11 @@ public enum BundleExporter {
                 try png.write(to: overviewURL, options: .atomic)
             }
 
+            var itemByNumber: [Int: DeliveryItem] = [:]
             for item in plan.items {
+                if itemByNumber[item.number] == nil {
+                    itemByNumber[item.number] = item
+                }
                 let sourceURL = store.cropURL(for: item.fragment.id)
                 guard fm.fileExists(atPath: sourceURL.path) else {
                     throw BundleExporterError.missingCrop(item.fragment.id)
@@ -120,9 +132,52 @@ public enum BundleExporter {
                 try fm.copyItem(at: sourceURL, to: destinationURL)
             }
 
-            let promptText = PromptComposer.compose(
+            var sheetByNumber: [Int: String] = [:]
+            for image in plan.images where image.kind == .sheet {
+                let sheetKey = image.fileName.hasSuffix(".png")
+                    ? String(image.fileName.dropLast(4))
+                    : image.fileName
+                var cells: [(number: Int, image: CGImage)] = []
+                cells.reserveCapacity(image.numbers.count)
+                for number in image.numbers {
+                    guard let item = itemByNumber[number] else {
+                        throw BundleExporterError.renderFailed(sheetKey)
+                    }
+                    let cropURL = store.cropURL(for: item.fragment.id)
+                    guard let cropImage = ImageRendering.loadImage(at: cropURL) else {
+                        throw BundleExporterError.missingCrop(item.fragment.id)
+                    }
+                    cells.append((number: number, image: cropImage))
+                    if sheetByNumber[number] == nil {
+                        sheetByNumber[number] = image.fileName
+                    }
+                }
+                guard let sheetImage = ImageRendering.contactSheet(cells),
+                      let png = ImageRendering.pngData(sheetImage)
+                else {
+                    throw BundleExporterError.renderFailed(sheetKey)
+                }
+                let sheetURL = bundleDirectory.appendingPathComponent(
+                    image.fileName,
+                    isDirectory: false
+                )
+                try png.write(to: sheetURL, options: .atomic)
+            }
+
+            let detailsText = PromptComposer.compose(
                 plan: plan,
                 bundleDirectory: bundleDirectory,
+                language: language
+            )
+            let detailsURL = bundleDirectory.appendingPathComponent(
+                "annotations.md",
+                isDirectory: false
+            )
+            try Data(detailsText.utf8).write(to: detailsURL, options: .atomic)
+
+            let promptText = PromptComposer.composeDraft(
+                plan: plan,
+                detailsURL: detailsURL,
                 language: language
             )
             let promptURL = bundleDirectory.appendingPathComponent("prompt.md", isDirectory: false)
@@ -157,7 +212,8 @@ public enum BundleExporter {
                     frameSize: session?.frameSize ?? PixelSize(width: 0, height: 0),
                     nearbyText: fragment.nearbyText,
                     overview: "overview-\(overviewIndex).png",
-                    crop: "crop-\(item.number).png"
+                    crop: "crop-\(item.number).png",
+                    sheet: sheetByNumber[item.number]
                 )
             }
 
@@ -198,6 +254,7 @@ public enum BundleExporter {
             return ExportedBundle(
                 directory: bundleDirectory,
                 manifestURL: manifestURL,
+                detailsURL: detailsURL,
                 promptText: promptText,
                 attachmentURLs: attachmentURLs,
                 imageURLs: imageURLs
