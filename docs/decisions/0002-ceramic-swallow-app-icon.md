@@ -1,6 +1,6 @@
 # 0002. Sculpted Ceramic Swallow App Icon
 
-- **Status**: Accepted
+- **Status**: Superseded by [0003-bicolor-ink-swallow-app-icon.md](0003-bicolor-ink-swallow-app-icon.md)
 - **Date**: 2026-12-05
 
 ## Context

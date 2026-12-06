@@ -14,7 +14,7 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - Core unit tests only: `swift test --package-path Packages/MarkodeCore`
 - Regenerate Xcode project: `xcodegen generate`
 - Package locally (Release, Developer ID, installed to `/Applications/Markode.app`, never launched or notarized): `zsh scripts/package_local.sh`
-- Regenerate the app icon PNGs: `../design-archive/icon-v2/export-appicon.sh v2-ceramic-swallow Markode/Resources/Assets.xcassets/AppIcon.appiconset` (`scripts/generate_icon.swift` is legacy)
+- Regenerate the app icon PNGs: `../design-archive/icon-v3/export-appicon.sh c2r1-layered-seal Markode/Resources/Assets.xcassets/AppIcon.appiconset` (`scripts/generate_icon.swift` is legacy)
 - Never commit `Markode.xcodeproj`; `project.yml` is the single source of truth.
 
 ## Conventions
@@ -53,5 +53,6 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - Architecture & data flow: [docs/architecture.md](docs/architecture.md)
 - Tivano `draftAppend` protocol: [docs/tivano-integration.md](docs/tivano-integration.md)
 - ADR 0001: [docs/decisions/0001-standalone-app-and-tivano-draft-channel.md](docs/decisions/0001-standalone-app-and-tivano-draft-channel.md)
-- ADR 0002: [docs/decisions/0002-ceramic-swallow-app-icon.md](docs/decisions/0002-ceramic-swallow-app-icon.md)
+- ADR 0002 (superseded): [docs/decisions/0002-ceramic-swallow-app-icon.md](docs/decisions/0002-ceramic-swallow-app-icon.md)
+- ADR 0003: [docs/decisions/0003-bicolor-ink-swallow-app-icon.md](docs/decisions/0003-bicolor-ink-swallow-app-icon.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)

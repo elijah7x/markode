@@ -58,5 +58,6 @@ On first capture, macOS prompts for **Screen Recording** permission (**System Se
 - [docs/architecture.md](docs/architecture.md) — module boundaries, data flow, storage layout, coordinates, concurrency
 - [docs/tivano-integration.md](docs/tivano-integration.md) — `draftAppend` protocol specification and Tivano-side change list
 - [docs/decisions/0001-standalone-app-and-tivano-draft-channel.md](docs/decisions/0001-standalone-app-and-tivano-draft-channel.md) — ADR on shipping a standalone app + Local Control draft channel
-- [docs/decisions/0002-ceramic-swallow-app-icon.md](docs/decisions/0002-ceramic-swallow-app-icon.md) — ADR on the sculpted ceramic swallow app icon and export pipeline
+- [docs/decisions/0002-ceramic-swallow-app-icon.md](docs/decisions/0002-ceramic-swallow-app-icon.md) — ADR on the sculpted ceramic swallow app icon and export pipeline (superseded by ADR 0003)
+- [docs/decisions/0003-bicolor-ink-swallow-app-icon.md](docs/decisions/0003-bicolor-ink-swallow-app-icon.md) — ADR on the bicolor ink-porcelain swallow app icon with layered letter slips and vermilion seal
 - [docs/roadmap.md](docs/roadmap.md) — Phase 1 through Phase 3 plan
