@@ -1,4 +1,5 @@
 import AppKit
+import AppUpdateKit
 
 final class StatusItemController: NSObject, NSMenuDelegate {
     private weak var model: AppModel?
@@ -70,13 +71,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(settingsItem)
 
         let updateItem: NSMenuItem
-        if case .ready = AppUpdater.shared.phase {
+        if case .ready = MarkodeUpdates.updater.phase {
             updateItem = NSMenuItem(
                 title: String(localized: "Restart to Update"),
                 action: #selector(installUpdateNow(_:)),
                 keyEquivalent: ""
             )
-        } else if case .available = UpdateChecker.shared.state {
+        } else if case .available = MarkodeUpdates.checker.state {
             updateItem = NSMenuItem(
                 title: String(localized: "Update Available…"),
                 action: #selector(openUpdateSettings(_:)),

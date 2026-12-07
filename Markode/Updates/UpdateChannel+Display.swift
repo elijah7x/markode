@@ -1,5 +1,5 @@
+import AppUpdateKit
 import Foundation
-import MarkodeCore
 
 extension UpdateChannel {
     nonisolated var displayName: String {

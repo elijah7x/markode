@@ -1,4 +1,5 @@
 import AppKit
+import AppUpdateKit
 import Foundation
 import MarkodeCore
 import Observation
@@ -52,7 +53,7 @@ final class AppModel {
     }
 
     var isUpdateReadyToInstall: Bool {
-        if case .ready = AppUpdater.shared.phase {
+        if case .ready = MarkodeUpdates.updater.phase {
             return true
         }
         return false
@@ -62,7 +63,7 @@ final class AppModel {
         if isUpdateReadyToInstall {
             return true
         }
-        if case .available = UpdateChecker.shared.state {
+        if case .available = MarkodeUpdates.checker.state {
             return true
         }
         return false
@@ -92,18 +93,23 @@ final class AppModel {
                 await self?.applyRetention()
             }
         }
-        AppUpdater.shared.automaticInstallEnabled = { [weak self] in
-            self?.preferences.autoUpdateEnabled ?? false
-        }
-        AppUpdater.shared.canInstallSilently = { [weak self] in
-            guard let self else { return false }
-            return !self.isMarking
-                && !self.isSending
-                && !self.isShowingSettings
-                && NSApp.modalWindow == nil
-                && !(NSApp.isActive && NSApp.keyWindow != nil)
-        }
-        UpdateChecker.shared.start(
+        MarkodeUpdates.configure(
+            automaticCheckEnabled: { [weak self] in
+                self?.preferences.autoUpdateEnabled ?? true
+            },
+            automaticInstallEnabled: { [weak self] in
+                self?.preferences.autoUpdateEnabled ?? false
+            },
+            canInstallSilently: { [weak self] in
+                guard let self else { return false }
+                return !self.isMarking
+                    && !self.isSending
+                    && !self.isShowingSettings
+                    && NSApp.modalWindow == nil
+                    && !(NSApp.isActive && NSApp.keyWindow != nil)
+            }
+        )
+        MarkodeUpdates.checker.start(
             automatic: { [weak self] in self?.preferences.autoUpdateEnabled ?? true },
             channel: preferences.updateChannel
         )
@@ -328,31 +334,31 @@ final class AppModel {
     func checkForUpdates() {
         openSettings(tab: .updates)
         Task {
-            await UpdateChecker.shared.checkNow()
+            await MarkodeUpdates.checker.checkNow()
         }
     }
 
     func applyUpdateChannelChange() {
-        UpdateChecker.shared.channelChanged(to: preferences.updateChannel)
+        MarkodeUpdates.checker.channelChanged(to: preferences.updateChannel)
     }
 
     func applyAutoUpdatePreference() {
-        AppUpdater.shared.automaticUpdatePreferenceChanged(enabled: preferences.autoUpdateEnabled)
+        MarkodeUpdates.updater.automaticUpdatePreferenceChanged(enabled: preferences.autoUpdateEnabled)
         guard preferences.autoUpdateEnabled,
-              case .available(let update) = UpdateChecker.shared.state,
-              case .idle = AppUpdater.shared.phase else {
+              case .available(let update) = MarkodeUpdates.checker.state,
+              case .idle = MarkodeUpdates.updater.phase else {
             return
         }
-        AppUpdater.shared.prepare(update)
+        MarkodeUpdates.updater.prepare(update)
     }
 
     func prepareAvailableUpdate() {
-        guard case .available(let update) = UpdateChecker.shared.state else { return }
-        AppUpdater.shared.prepare(update)
+        guard case .available(let update) = MarkodeUpdates.checker.state else { return }
+        MarkodeUpdates.updater.prepare(update)
     }
 
     func installUpdateNow() {
-        AppUpdater.shared.installNowAndRelaunch()
+        MarkodeUpdates.updater.installNowAndRelaunch()
     }
 
     private nonisolated static func encodeCrop(

@@ -4,9 +4,10 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 
 ## Layout and Dependency Direction
 
-- `Packages/MarkodeCore`: Swift package (`MarkodeCore` + `MarkodeCoreTests`). Imports **only** `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, and `Darwin`. Never import `AppKit`, `SwiftUI`, `ScreenCaptureKit`, or `Vision` in `MarkodeCore`.
-- `Markode/`: macOS app target generated from `project.yml`. Imports `MarkodeCore` plus macOS UI/capture/OCR frameworks.
-- Dependency direction is strictly `Markode (App) → MarkodeCore`. Place new logic in the lowest layer whose dependencies it requires.
+- `Packages/MarkodeCore`: Zero-dependency Swift package (`MarkodeCore` + `MarkodeCoreTests`). `MarkodeCore` imports **only** `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, and `Darwin`. Never import `AppKit`, `SwiftUI`, `ScreenCaptureKit`, or `Vision` in `MarkodeCore`. `MarkodeCoreTests` also imports `AppUpdateKit` for update-feed and release-notes test coverage.
+- `Packages/AppUpdateKit`: Locally synced Swift package (`AppUpdateKit`) and release CLI (`CLI/update_kit.py`) providing shared update checking, installation, versioning, changelog, and feed tooling; do not patch in place (see [Packages/AppUpdateKit/README.md](Packages/AppUpdateKit/README.md)).
+- `Markode/`: macOS app target generated from `project.yml`. Imports `MarkodeCore`, `AppUpdateKit`, plus macOS UI/capture/OCR frameworks.
+- Dependency direction is strictly `Markode (App) → MarkodeCore` and `Markode (App) → AppUpdateKit` (`MarkodeCore` stays zero-dependency). Place new logic in the lowest layer whose dependencies it requires.
 
 ## Commands
 
@@ -31,7 +32,7 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - **Schemas**: `PoolSnapshot.currentSchema` (`1`) and the exported bundle schema (`markode.bundle/1`) change only alongside an explicit migration note.
 - **Tivano wire contract**: Types in `Packages/MarkodeCore/Sources/MarkodeCore/Tivano/` mirror Tivano's `LocalControl.swift` framing and JSON encoding, and change only together with [docs/tivano-integration.md](docs/tivano-integration.md).
 - **Tests**: Every behavior change in `MarkodeCore` ships with a Swift Testing test in `Packages/MarkodeCore/Tests/MarkodeCoreTests/`.
-- **Versioning**: Use strict 3-part SemVer (`X.Y.Z`) for `MARKETING_VERSION` while keeping `MARKODE_RELEASE_VERSION` as `$(MARKETING_VERSION)` in `project.yml` (overridden for `-preview.N` / `-beta.N` prereleases); perform all version and monotonic build bumps via `scripts/bump_version.py` and run `scripts/release.sh --check-only` before releasing (see [ADR 0005](docs/decisions/0005-versioning-and-release-guards.md)).
+- **Versioning**: Generic versioning, update-channel, and feed rules are defined in [Packages/AppUpdateKit/README.md](Packages/AppUpdateKit/README.md) and configured via `update-kit.json`. Use strict 3-part SemVer (`X.Y.Z`) for `MARKETING_VERSION` while keeping `MARKODE_RELEASE_VERSION` as `$(MARKETING_VERSION)` in `project.yml` (overridden for `-preview.N` / `-beta.N` prereleases); perform all version and monotonic build bumps via `scripts/bump_version.py` and run `scripts/release.sh --check-only` before releasing (see [ADR 0005](docs/decisions/0005-versioning-and-release-guards.md) for Markode-specific bump criteria).
 
 ## Signing
 
@@ -59,6 +60,7 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 ## References
 
 - Architecture & data flow: [docs/architecture.md](docs/architecture.md)
+- Shared updater & versioning specification: [Packages/AppUpdateKit/README.md](Packages/AppUpdateKit/README.md)
 - Tivano `draftAppend` protocol: [docs/tivano-integration.md](docs/tivano-integration.md)
 - ADR 0001: [docs/decisions/0001-standalone-app-and-tivano-draft-channel.md](docs/decisions/0001-standalone-app-and-tivano-draft-channel.md)
 - ADR 0002 (superseded): [docs/decisions/0002-ceramic-swallow-app-icon.md](docs/decisions/0002-ceramic-swallow-app-icon.md)

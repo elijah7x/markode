@@ -1,3 +1,4 @@
+import AppUpdateKit
 import CoreGraphics
 import Foundation
 import MarkodeCore
@@ -166,7 +167,7 @@ final class Preferences {
     }
 
     var updateChannel: UpdateChannel = .stable {
-        didSet { defaults.set(updateChannel.rawValue, forKey: UpdateChannel.defaultsKey) }
+        didSet { defaults.set(updateChannel.rawValue, forKey: MarkodeUpdates.defaultsKeys.channel) }
     }
 
     init(
@@ -239,8 +240,8 @@ final class Preferences {
         }
 
         self.updateChannel = UpdateChannel.resolved(
-            from: defaults.string(forKey: UpdateChannel.defaultsKey),
-            fallback: UpdateChecker.bundleAppVersion(.main)?.channel ?? .stable
+            from: defaults.string(forKey: MarkodeUpdates.defaultsKeys.channel),
+            fallback: MarkodeUpdates.bundleAppVersion(.main)?.channel ?? .stable
         )
     }
 }

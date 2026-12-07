@@ -1,4 +1,5 @@
 import AppKit
+import AppUpdateKit
 import MarkodeCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -27,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        AppUpdater.shared.consumeLaunchMarker()
+        MarkodeUpdates.updater.consumeLaunchMarker()
 
         let preferences = Preferences()
         let appModel = AppModel(store: store, preferences: preferences)
@@ -76,6 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        AppUpdater.shared.installStagedOnQuit()
+        MarkodeUpdates.updater.installStagedOnQuit()
     }
 }

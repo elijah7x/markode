@@ -7,8 +7,17 @@ let package = Package(
     products: [
         .library(name: "MarkodeCore", targets: ["MarkodeCore"]),
     ],
+    dependencies: [
+        .package(path: "../AppUpdateKit"),
+    ],
     targets: [
         .target(name: "MarkodeCore"),
-        .testTarget(name: "MarkodeCoreTests", dependencies: ["MarkodeCore"]),
+        .testTarget(
+            name: "MarkodeCoreTests",
+            dependencies: [
+                "MarkodeCore",
+                .product(name: "AppUpdateKit", package: "AppUpdateKit"),
+            ]
+        ),
     ]
 )

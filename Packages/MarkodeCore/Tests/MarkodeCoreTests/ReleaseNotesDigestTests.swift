@@ -1,6 +1,6 @@
+import AppUpdateKit
 import Foundation
 import Testing
-import MarkodeCore
 
 @Suite
 struct ReleaseNotesDigestTests {

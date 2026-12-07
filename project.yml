@@ -8,6 +8,8 @@ options:
 packages:
   MarkodeCore:
     path: Packages/MarkodeCore
+  AppUpdateKit:
+    path: Packages/AppUpdateKit
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -27,6 +29,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: MarkodeCore
+      - package: AppUpdateKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.tivano.Markode

@@ -1,7 +1,9 @@
 # 0005. Versioning Policy and Release Guards
 
-- **Status**: Accepted
+- **Status**: Partially Superseded (generic versioning, channel, feed, and release-guard rules are superseded by [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md); Markode-specific bump criteria remain active)
 - **Date**: 2026-12-07
+
+> **Note**: Generic SemVer, build monotonicity, cumulative channel, symmetric GitHub `prerelease` enforcement, bilingual changelog validation, and `flat-v1` `updates.json` rules are now governed by [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md). Markode configures the shared CLI (`Packages/AppUpdateKit/CLI/update_kit.py`) through `update-kit.json`, and `scripts/bump_version.py`, `scripts/build_changelog.py`, and `scripts/make_update_feed.py` are thin wrappers around it. Markode-specific major/minor/patch/prerelease bump criteria and release packaging conventions below remain authoritative for this repository.
 
 ## Context
 
@@ -49,8 +51,8 @@
      - **Git tag monotonicity**: Enforces strict SemVer and build monotonicity against existing `v*` Git tags, excluding tags pointing to `HEAD` for the same `releaseVersion` so re-packaging an already-tagged `HEAD` commit remains possible.
    - `scripts/make_update_feed.py` remains a stateless DMG-to-JSON generator (so `--no-wait` notarization workflows can still generate `updates.json` later even if the local checkout has moved on) and validates strict Stable `X.Y.Z` versions, positive non-leading-zero build numbers, valid minimum macOS version formatting, and allowlisted HTTPS download hosts.
 
-7. **Symmetric GitHub `prerelease` flag enforcement (`Packages/MarkodeCore/Sources/MarkodeCore/Updates/UpdateFeed.swift`)**:
-   - Enforce [ADR 0004](0004-native-update-channels-and-multi-channel-distribution.md)'s channel/prerelease invariant symmetrically in `UpdateFeed.swift`: ignore both Stable versions (`X.Y.Z`) marked as GitHub prereleases (`prerelease == true`) and Preview/Beta versions (`X.Y.Z-preview.N`, `X.Y.Z-beta.N`) not marked as GitHub prereleases (`prerelease == false`).
+7. **Symmetric GitHub `prerelease` flag enforcement (`AppUpdateKit`)**:
+   - Enforced by `Packages/AppUpdateKit/Sources/AppUpdateKit/UpdateFeed.swift` per [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md) (see also [ADR 0004](0004-native-update-channels-and-multi-channel-distribution.md)): ignore both Stable versions (`X.Y.Z`) marked as GitHub prereleases (`prerelease == true`) and Preview/Beta versions (`X.Y.Z-preview.N`, `X.Y.Z-beta.N`) not marked as GitHub prereleases (`prerelease == false`).
 
 8. **Offline regression suite (`scripts/test_versioning.py`)**:
    - Maintain `python3 scripts/test_versioning.py` to test version/build bumping, SemVer and Git-tag monotonicity checks, `scripts/release.sh --check-only` preflight guards, and `scripts/make_update_feed.py` validation completely offline without running Xcode builds or notarization.

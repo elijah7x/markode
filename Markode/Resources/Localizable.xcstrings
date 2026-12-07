@@ -401,6 +401,16 @@
         }
       }
     },
+    "Could not back up the current Markode app before updating." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新前无法备份当前的 Markode 应用。"
+          }
+        }
+      }
+    },
     "Could not build the update code-signing requirement." : {
       "localizations" : {
         "zh-Hans" : {
@@ -421,12 +431,62 @@
         }
       }
     },
+    "Could not determine the installed version of Markode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确定当前安装的 Markode 版本。"
+          }
+        }
+      }
+    },
+    "Could not prepare the update for installation." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法准备更新安装文件。"
+          }
+        }
+      }
+    },
     "Could not read update information." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法读取更新信息。"
+          }
+        }
+      }
+    },
+    "Could not replace the current Markode app with the update." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法使用更新替换当前的 Markode 应用。"
+          }
+        }
+      }
+    },
+    "Could not restore the previous Markode app after a failed update. Update manually from the download page." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新失败后无法恢复先前的 Markode 应用，请前往下载页面手动更新。"
+          }
+        }
+      }
+    },
+    "Could not start the update installer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启动更新安装程序。"
           }
         }
       }
@@ -1511,6 +1571,16 @@
         }
       }
     },
+    "The downloaded app bundle identifier did not match Markode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的应用包标识符与 Markode 不匹配。"
+          }
+        }
+      }
+    },
     "The downloaded app is not signed." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1597,6 +1667,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新后无法重启 Markode。"
+          }
+        }
+      }
+    },
+    "The update download URL is not trusted." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新下载地址不受信任。"
+          }
+        }
+      }
+    },
+    "The update download redirected to an untrusted host." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新下载被重定向至不受信任的主机。"
           }
         }
       }
@@ -1791,6 +1881,16 @@
         }
       }
     },
+    "Update cancelled." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新已取消。"
+          }
+        }
+      }
+    },
     "Update channel" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1827,6 +1927,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载更新失败。"
+          }
+        }
+      }
+    },
+    "Update failed due to a file system error." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "因文件系统错误，更新失败。"
           }
         }
       }

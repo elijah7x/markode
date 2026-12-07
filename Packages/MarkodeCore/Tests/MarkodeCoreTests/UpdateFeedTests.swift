@@ -1,6 +1,46 @@
+import AppUpdateKit
 import Foundation
 import Testing
-import MarkodeCore
+
+private extension UpdateChannel {
+    static let defaultsKey = UpdateDefaultsKeys.prefixed("markode").channel
+}
+
+private extension GitHubReleasesFeedParser {
+    static func parseAssetName(_ name: String) -> (version: String, build: String, appVersion: AppVersion)? {
+        parseAssetName(name, assetPrefix: "Markode")
+    }
+
+    static func parse(
+        data: Data,
+        defaultMinimumSystemVersion: String = "15.0",
+        allowedDownloadHosts: Set<String>,
+        channel: UpdateChannel = .stable
+    ) throws -> GitHubReleasesParseResult {
+        try parse(
+            data: data,
+            assetPrefix: "Markode",
+            defaultMinimumSystemVersion: defaultMinimumSystemVersion,
+            allowedDownloadHosts: allowedDownloadHosts,
+            channel: channel
+        )
+    }
+
+    static func parse(
+        releases: [GitHubRelease],
+        defaultMinimumSystemVersion: String = "15.0",
+        allowedDownloadHosts: Set<String>,
+        channel: UpdateChannel = .stable
+    ) -> GitHubReleasesParseResult {
+        parse(
+            releases: releases,
+            assetPrefix: "Markode",
+            defaultMinimumSystemVersion: defaultMinimumSystemVersion,
+            allowedDownloadHosts: allowedDownloadHosts,
+            channel: channel
+        )
+    }
+}
 
 @Suite
 struct UpdateFeedTests {

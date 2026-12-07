@@ -1,4 +1,5 @@
 import AppKit
+import AppUpdateKit
 import MarkodeCore
 import SwiftUI
 
@@ -7,8 +8,8 @@ struct UpdatesSettingsSection: View {
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let checker = UpdateChecker.shared
-    private let updater = AppUpdater.shared
+    private let checker = MarkodeUpdates.checker
+    private let updater = MarkodeUpdates.updater
 
     @State private var isWhatsNewExpanded = false
 
@@ -127,7 +128,7 @@ struct UpdatesSettingsSection: View {
                 Spacer(minLength: 12)
 
                 Button("GitHub Releases") {
-                    NSWorkspace.shared.open(UpdateChecker.releasesURL)
+                    NSWorkspace.shared.open(MarkodeUpdates.releasesURL)
                 }
                 .markodePill(.regular, role: .neutral)
             }
@@ -256,27 +257,27 @@ struct UpdatesSettingsSection: View {
     private var statusAndActionArea: some View {
         switch updater.phase {
         case .installing:
-            progressStatusRow("Installing update…")
+            progressStatusRow(updater.phase.localizedStatusText ?? String(localized: "Installing update…"))
         case .verifying:
-            progressStatusRow("Verifying update…")
+            progressStatusRow(updater.phase.localizedStatusText ?? String(localized: "Verifying update…"))
         case .downloading(let fraction):
             downloadingStatusView(fraction: fraction)
         case .ready(let update):
             readyStatusView(update: update)
         case .idle:
             checkerStatusView(updaterError: nil)
-        case .failed(let message):
-            checkerStatusView(updaterError: message)
+        case .failed(let error):
+            checkerStatusView(updaterError: error.localizedMessage)
         }
     }
 
-    private func progressStatusRow(_ title: LocalizedStringKey) -> some View {
+    private func progressStatusRow(_ title: String) -> some View {
         HStack(spacing: 10) {
             ProgressView()
                 .controlSize(.small)
                 .tint(Theme.accent)
 
-            Text(title)
+            Text(verbatim: title)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Theme.inkPrimary)
 
@@ -290,7 +291,7 @@ struct UpdatesSettingsSection: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("Downloading update…")
+                Text(verbatim: updater.phase.localizedStatusText ?? String(localized: "Downloading update…"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.inkPrimary)
 
@@ -311,7 +312,10 @@ struct UpdatesSettingsSection: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Version \(update.version.releaseVersionString) is ready to install")
+                    Text(
+                        verbatim: updater.phase.localizedStatusText
+                            ?? String(localized: "Version \(update.version.releaseVersionString) is ready to install")
+                    )
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Theme.inkPrimary)
                         .monospacedDigit()
@@ -339,19 +343,19 @@ struct UpdatesSettingsSection: View {
     private func checkerStatusView(updaterError: String?) -> some View {
         switch checker.state {
         case .unsupported:
-            Text("Updates require a signed Release build.")
+            Text(verbatim: checker.state.localizedStatusText)
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.inkTertiary)
                 .frame(minHeight: 28, alignment: .leading)
 
         case .checking:
-            progressStatusRow("Checking for updates…")
+            progressStatusRow(checker.state.localizedStatusText)
 
         case .available(let update):
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Version \(update.version.releaseVersionString) is available")
+                        Text(verbatim: checker.state.localizedStatusText)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Theme.inkPrimary)
                             .monospacedDigit()
@@ -404,7 +408,7 @@ struct UpdatesSettingsSection: View {
                                 .frame(width: 6, height: 6)
                                 .accessibilityHidden(true)
 
-                            Text("Markode is up to date")
+                            Text(verbatim: checker.state.localizedStatusText)
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Theme.inkPrimary)
                         }
@@ -427,9 +431,9 @@ struct UpdatesSettingsSection: View {
                 }
             }
 
-        case .failed(let message):
+        case .pendingDigest, .failed:
             VStack(alignment: .leading, spacing: 10) {
-                warningMessageBlock(message, includeOpenReleases: false)
+                warningMessageBlock(checker.state.localizedStatusText, includeOpenReleases: false)
 
                 HStack(spacing: 8) {
                     Button("Try Again") {
@@ -440,7 +444,7 @@ struct UpdatesSettingsSection: View {
                     .markodePill(.regular, role: .neutral)
 
                     Button("Open Releases") {
-                        NSWorkspace.shared.open(UpdateChecker.releasesURL)
+                        NSWorkspace.shared.open(MarkodeUpdates.releasesURL)
                     }
                     .markodePill(.regular, role: .neutral)
 
@@ -452,7 +456,7 @@ struct UpdatesSettingsSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Check for newer versions of Markode.")
+                        Text(verbatim: checker.state.localizedStatusText)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Theme.inkPrimary)
 
@@ -494,7 +498,7 @@ struct UpdatesSettingsSection: View {
 
             if includeOpenReleases {
                 Button("Open Releases") {
-                    NSWorkspace.shared.open(UpdateChecker.releasesURL)
+                    NSWorkspace.shared.open(MarkodeUpdates.releasesURL)
                 }
                 .markodePill(.compact, role: .neutral)
             }
@@ -576,7 +580,7 @@ struct UpdatesSettingsSection: View {
         if let version = checker.currentVersion {
             return version.releaseVersionString
         }
-        return UpdateChecker.bundleReleaseVersionString(.main)
+        return MarkodeUpdates.bundleReleaseVersionString(.main)
     }
 
     private var versionDisplayString: String {
@@ -628,7 +632,7 @@ struct UpdatesSettingsSection: View {
     private var installedNotesDigest: ReleaseNotesDigest {
         let resolved = ReleaseNotesDigest.resolvedNotes(
             remoteNotes: storedInstalledNotes,
-            bundledChangelog: updater.bundledChangelogText(),
+            bundledChangelog: MarkodeUpdates.bundledChangelogText(),
             versionText: installedVersionText,
             languageCode: preferredLanguageCode
         )
@@ -638,7 +642,7 @@ struct UpdatesSettingsSection: View {
     private func bannerSummaryBullets(for notice: UpdateNotice) -> [String] {
         let resolved = ReleaseNotesDigest.resolvedNotes(
             remoteNotes: notice.notes,
-            bundledChangelog: updater.bundledChangelogText(),
+            bundledChangelog: MarkodeUpdates.bundledChangelogText(),
             versionText: notice.version,
             languageCode: preferredLanguageCode
         )
