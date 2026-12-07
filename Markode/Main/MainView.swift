@@ -285,6 +285,15 @@ struct MainView: View {
                         model.openSettings()
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    if model.hasAvailableUpdate {
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 6, height: 6)
+                            .padding(5)
+                            .allowsHitTesting(false)
+                    }
+                }
             }
         }
         .padding(.horizontal, 20)

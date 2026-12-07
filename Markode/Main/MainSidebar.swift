@@ -93,7 +93,8 @@ struct MainSidebar: View {
 
             SettingsPageList(
                 selection: model.selectedSettingsTab,
-                hasScreenRecording: hasScreenRecording
+                hasScreenRecording: hasScreenRecording,
+                hasAvailableUpdate: model.hasAvailableUpdate
             ) { tab in
                 model.selectedSettingsTab = tab
             }
@@ -463,6 +464,7 @@ private struct SettingsPageList: View {
 
     let selection: SettingsTab
     let hasScreenRecording: Bool
+    let hasAvailableUpdate: Bool
     let onSelect: (SettingsTab) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -525,6 +527,10 @@ private struct SettingsPageList: View {
                 if tab == .permissions && !hasScreenRecording {
                     Circle()
                         .fill(Theme.statusWarning)
+                        .frame(width: 6, height: 6)
+                } else if tab == .updates && hasAvailableUpdate {
+                    Circle()
+                        .fill(Theme.accent)
                         .frame(width: 6, height: 6)
                 }
             }
@@ -591,6 +597,8 @@ private struct SettingsPageList: View {
             Text("Delivery")
         case .storage:
             Text("Storage")
+        case .updates:
+            Text("Updates")
         }
     }
 }

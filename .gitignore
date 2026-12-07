@@ -5,3 +5,5 @@ build.noindex/
 .swiftpm/
 xcuserdata/
 DerivedData/
+__pycache__/
+*.pyc

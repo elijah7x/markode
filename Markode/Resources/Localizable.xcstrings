@@ -111,6 +111,16 @@
         }
       }
     },
+    "A new release is still being finalized. Try again in a moment." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新版本仍在发布整理中，请稍后再试。"
+          }
+        }
+      }
+    },
     "About Markode" : {
       "localizations" : {
         "zh-Hans" : {
@@ -151,6 +161,16 @@
         }
       }
     },
+    "An update verification step timed out." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新验证步骤超时。"
+          }
+        }
+      }
+    },
     "Applies to both staged and delivered marks, plus exported bundles." : {
       "localizations" : {
         "zh-Hans" : {
@@ -181,6 +201,16 @@
         }
       }
     },
+    "Automatically update" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动更新"
+          }
+        }
+      }
+    },
     "Back" : {
       "localizations" : {
         "zh-Hans" : {
@@ -201,12 +231,32 @@
         }
       }
     },
+    "Beta" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试版"
+          }
+        }
+      }
+    },
     "Bring Tivano to the front after sending" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "发送后将 Tivano 置前"
+          }
+        }
+      }
+    },
+    "Bug fixes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "问题修复"
           }
         }
       }
@@ -221,12 +271,72 @@
         }
       }
     },
+    "Channels progress from Stable to Preview to Beta. Preview tests upcoming changes ahead of release. Beta moves faster and is least stable: its experimental features may stay out of the next Stable release, or graduate through Preview first. Every channel still updates whenever a newer Stable release is available." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新通道按稳定版、预览版、测试版依次递进。预览版用于提前测试即将发布的改动；测试版迭代更快但也最不稳定，其中的实验性功能可能不会进入下一个稳定版，或会先经由预览版逐步完善。无论选择哪个通道，只要有更新的稳定版发布，都会正常更新。"
+          }
+        }
+      }
+    },
+    "Check Again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新检查"
+          }
+        }
+      }
+    },
+    "Check for Updates" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新"
+          }
+        }
+      }
+    },
+    "Check for Updates…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新…"
+          }
+        }
+      }
+    },
+    "Check for newer versions of Markode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查 Markode 的新版本。"
+          }
+        }
+      }
+    },
     "Checking Tivano…" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在检查 Tivano…"
+          }
+        }
+      }
+    },
+    "Checking for updates…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查更新…"
           }
         }
       }
@@ -291,6 +401,36 @@
         }
       }
     },
+    "Could not build the update code-signing requirement." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法构建更新的代码签名校验条件。"
+          }
+        }
+      }
+    },
+    "Could not check for updates." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查更新。"
+          }
+        }
+      }
+    },
+    "Could not read update information." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取更新信息。"
+          }
+        }
+      }
+    },
     "Couldn't clean up old items." : {
       "localizations" : {
         "zh-Hans" : {
@@ -347,6 +487,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法连接 Tivano（%@）。"
+          }
+        }
+      }
+    },
+    "Currently running %@. Markode won't downgrade and will switch once a newer %@ release arrives." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前正在运行 %@。Markode 不会降级，待有更新的%@发布时再切换。"
           }
         }
       }
@@ -501,6 +651,26 @@
         }
       }
     },
+    "Download Update" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载更新"
+          }
+        }
+      }
+    },
+    "Downloading update…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下载更新…"
+          }
+        }
+      }
+    },
     "Draft language" : {
       "localizations" : {
         "zh-Hans" : {
@@ -531,6 +701,16 @@
         }
       }
     },
+    "Early builds of upcoming releases, plus newer Stable releases when available." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "抢先体验即将发布的版本，有更新的稳定版时也会接收。"
+          }
+        }
+      }
+    },
     "Edit" : {
       "localizations" : {
         "zh-Hans" : {
@@ -557,6 +737,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "入口"
+          }
+        }
+      }
+    },
+    "Fastest, least stable builds with experimental features that may not reach the next Stable release. Also receives newer Preview and Stable releases." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新最快但最不稳定，包含可能不会进入下一个稳定版的实验性功能；有更新的预览版和稳定版时也会接收。"
           }
         }
       }
@@ -607,6 +797,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "永久"
+          }
+        }
+      }
+    },
+    "Gatekeeper did not accept the downloaded update." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gatekeeper 未通过所下载更新的验证。"
+          }
+        }
+      }
+    },
+    "GitHub Releases" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 发布页"
           }
         }
       }
@@ -671,12 +881,42 @@
         }
       }
     },
+    "Installing update…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装更新…"
+          }
+        }
+      }
+    },
     "Keep delivered items and bundles" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "保留已发送条目和标注包"
+          }
+        }
+      }
+    },
+    "Last checked %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次检查：%@"
+          }
+        }
+      }
+    },
+    "Last checked just now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次检查：刚刚"
           }
         }
       }
@@ -741,6 +981,36 @@
         }
       }
     },
+    "Markode cannot update itself in this folder. Move it to Applications or update manually." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markode 无法在此文件夹中自行更新，请将其移至“应用程序”文件夹或手动更新。"
+          }
+        }
+      }
+    },
+    "Markode is up to date" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markode 已是最新版本"
+          }
+        }
+      }
+    },
+    "Markode lacks permission to write to /Applications. Update manually from the download page." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markode 没有写入 /Applications 的权限，请前往下载页面手动更新。"
+          }
+        }
+      }
+    },
     "Minimize" : {
       "localizations" : {
         "zh-Hans" : {
@@ -801,6 +1071,16 @@
         }
       }
     },
+    "New features" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新功能"
+          }
+        }
+      }
+    },
     "No delivered marks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -851,6 +1131,16 @@
         }
       }
     },
+    "Official releases only. Recommended for everyday use." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅接收正式版本，推荐日常使用。"
+          }
+        }
+      }
+    },
     "Open Markode" : {
       "localizations" : {
         "zh-Hans" : {
@@ -867,6 +1157,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开 Markode（%lld）"
+          }
+        }
+      }
+    },
+    "Open Releases" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开发布页"
           }
         }
       }
@@ -931,6 +1231,16 @@
         }
       }
     },
+    "Preview" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览版"
+          }
+        }
+      }
+    },
     "Quit" : {
       "localizations" : {
         "zh-Hans" : {
@@ -961,6 +1271,16 @@
         }
       }
     },
+    "Refinements" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "优化改进"
+          }
+        }
+      }
+    },
     "Refresh Tivano status" : {
       "localizations" : {
         "zh-Hans" : {
@@ -987,6 +1307,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢复默认快捷键"
+          }
+        }
+      }
+    },
+    "Restart to Update" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启以更新"
+          }
+        }
+      }
+    },
+    "Retry Download" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新下载"
           }
         }
       }
@@ -1101,6 +1441,16 @@
         }
       }
     },
+    "Stable" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稳定版"
+          }
+        }
+      }
+    },
     "Staged" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1151,12 +1501,102 @@
         }
       }
     },
+    "The disk image does not contain Markode.app." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁盘映像中不包含 Markode.app。"
+          }
+        }
+      }
+    },
+    "The downloaded app is not signed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的应用未签名。"
+          }
+        }
+      }
+    },
+    "The downloaded app signature is not valid for Markode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的应用签名对 Markode 无效。"
+          }
+        }
+      }
+    },
+    "The downloaded app version did not match the update feed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的应用版本与更新信息不匹配。"
+          }
+        }
+      }
+    },
+    "The downloaded disk image could not be opened." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开下载的磁盘映像。"
+          }
+        }
+      }
+    },
+    "The downloaded update failed its checksum check." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的更新包校验未通过。"
+          }
+        }
+      }
+    },
+    "The downloaded update size did not match." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的更新包大小不匹配。"
+          }
+        }
+      }
+    },
     "The menu bar icon is always available." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "菜单栏图标始终可用。"
+          }
+        }
+      }
+    },
+    "The update could not be copied." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法复制更新文件。"
+          }
+        }
+      }
+    },
+    "The update could not restart Markode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新后无法重启 Markode。"
           }
         }
       }
@@ -1301,6 +1741,16 @@
         }
       }
     },
+    "Try Again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试"
+          }
+        }
+      }
+    },
     "Turn on Local control in Tivano Settings → Connections." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1331,6 +1781,96 @@
         }
       }
     },
+    "Update Available…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有可用更新…"
+          }
+        }
+      }
+    },
+    "Update channel" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新通道"
+          }
+        }
+      }
+    },
+    "Update check failed (HTTP %lld)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新失败（HTTP %lld）。"
+          }
+        }
+      }
+    },
+    "Update download failed (HTTP %lld)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载更新失败（HTTP %lld）。"
+          }
+        }
+      }
+    },
+    "Update download failed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载更新失败。"
+          }
+        }
+      }
+    },
+    "Updated to v%@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新至 v%@"
+          }
+        }
+      }
+    },
+    "Updates" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新"
+          }
+        }
+      }
+    },
+    "Updates are only supported in Developer ID signed builds." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅 Developer ID 签名的版本支持更新。"
+          }
+        }
+      }
+    },
+    "Updates require a signed Release build." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅已签名的 Release 构建支持更新。"
+          }
+        }
+      }
+    },
     "Use ⌘, ⌥ or ⌃ with a key" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1341,12 +1881,52 @@
         }
       }
     },
+    "Verifying update…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在验证更新…"
+          }
+        }
+      }
+    },
+    "Version %@ is available" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版本 %@ 可用"
+          }
+        }
+      }
+    },
+    "Version %@ is ready to install" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版本 %@ 已准备好安装"
+          }
+        }
+      }
+    },
     "What should change here?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这里需要怎么改？"
+          }
+        }
+      }
+    },
+    "What's New" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新内容"
           }
         }
       }

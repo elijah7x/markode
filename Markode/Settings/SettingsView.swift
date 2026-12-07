@@ -66,6 +66,12 @@ struct SettingsView: View {
                 await model.applyRetention()
             }
         }
+        .onChange(of: model.preferences.updateChannel) { _, _ in
+            model.applyUpdateChannelChange()
+        }
+        .onChange(of: model.preferences.autoUpdateEnabled) { _, _ in
+            model.applyAutoUpdatePreference()
+        }
     }
 
     private var topStrip: some View {
@@ -85,6 +91,8 @@ struct SettingsView: View {
                 Text("Delivery")
             case .storage:
                 Text("Storage")
+            case .updates:
+                Text("Updates")
             }
         }
         .font(.system(size: 14, weight: .semibold))
@@ -104,6 +112,8 @@ struct SettingsView: View {
             deliverySection
         case .storage:
             storageSection
+        case .updates:
+            UpdatesSettingsSection()
         }
     }
 

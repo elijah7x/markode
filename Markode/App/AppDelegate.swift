@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        AppUpdater.shared.consumeLaunchMarker()
+
         let preferences = Preferences()
         let appModel = AppModel(store: store, preferences: preferences)
         self.model = appModel
@@ -54,6 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model?.toggleSettings()
     }
 
+    @objc func checkForUpdates(_ sender: Any?) {
+        model?.checkForUpdates()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard model?.isMarking != true else { return false }
         let hasVisibleTitledWindow = sender.windows.contains {
@@ -67,5 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppUpdater.shared.installStagedOnQuit()
     }
 }

@@ -544,7 +544,7 @@ struct MarkodeSwitchStyle: ToggleStyle {
 
 struct MarkodeSection<Content: View>: View {
     let title: LocalizedStringKey?
-    let footer: LocalizedStringKey?
+    let footerView: Text?
     let content: Content
 
     init(
@@ -553,7 +553,17 @@ struct MarkodeSection<Content: View>: View {
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
-        self.footer = footer
+        self.footerView = footer.map { Text($0) }
+        self.content = content()
+    }
+
+    init(
+        _ title: LocalizedStringKey? = nil,
+        verbatimFooter: String,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.footerView = Text(verbatim: verbatimFooter)
         self.content = content()
     }
 
@@ -570,8 +580,8 @@ struct MarkodeSection<Content: View>: View {
                 content
             }
 
-            if let footer {
-                Text(footer)
+            if let footerView {
+                footerView
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.inkTertiary)
                     .padding(.leading, 2)

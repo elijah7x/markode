@@ -26,7 +26,7 @@
   - Select, move, resize, or delete already-drawn boxes inside the overlay before closing capture.
   - Multi-display support (capture across monitors or switch display while marking).
   - First-run onboarding sheet for Screen Recording permission and entry-point choice.
-  - Notarized distribution build (local packaging to `/Applications/Markode.app` with Developer ID signing is done: `scripts/package_local.sh`).
+  - (Notarized multi-channel DMG distribution has landed in Phase 3 below; local packaging to `/Applications/Markode.app` remains available via `scripts/package_local.sh`.)
 
 ## Phase 2 — Deep UI Context & Multi-Agent Delivery
 
@@ -36,5 +36,9 @@
 
 ## Phase 3 — Distribution & Ecosystem Polish
 
-- Signed/notarized DMG distribution and Sparkle/in-app update channel for external users.
-- Companion status/install card for Markode in **Tivano Settings → Connections**.
+- Done in this repository (2026-12-07):
+  - Native zero-dependency in-app update channels (`Stable`, `Preview`, `Beta`) layered across `MarkodeCore/Updates` and `Markode/Updates` on the shared `dev.tivano.Markode` bundle ID, with `MarkodeReleaseVersion` tracking, redundant static `updates.json` mirrors + GitHub Releases API resolution, bilingual release-note digests, and fail-closed `SHA-256` + `SecStaticCode` + `spctl` + atomic replacement ([ADR 0004](decisions/0004-native-update-channels-and-multi-channel-distribution.md)).
+  - Multi-channel notarized DMG build, GitHub Release publishing, Stable feed publishing, and versioning/release guard pipeline (`scripts/bump_version.py`, `scripts/build_changelog.py`, `scripts/release.sh`, `scripts/publish_release.sh`, `scripts/make_update_feed.py`, `scripts/publish_update_feed.py`, `scripts/test_versioning.py`) alongside the bilingual `CHANGELOG.md` ([ADR 0005](decisions/0005-versioning-and-release-guards.md)).
+- Pending:
+  - First live notarized DMG release, `gh-pages` / `elijah.ac.cn` feed publication, and end-to-end in-app self-update verification on a Developer ID Release install.
+  - Companion status/install card for Markode in **Tivano Settings → Connections**.

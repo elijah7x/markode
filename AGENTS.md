@@ -14,6 +14,13 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - Core unit tests only: `swift test --package-path Packages/MarkodeCore`
 - Regenerate Xcode project: `xcodegen generate`
 - Package locally (Release, Developer ID, installed to `/Applications/Markode.app`, never launched or notarized): `zsh scripts/package_local.sh`
+- Bump version and build (`patch` / `minor` / `major` / `build` / `<X.Y.Z>`): `python3 scripts/bump_version.py`
+- Run versioning and release guard tests: `python3 scripts/test_versioning.py`
+- Validate bilingual changelog (`CHANGELOG.md`): `python3 scripts/build_changelog.py --check <version>`
+- Run release preflight guards (no build or notarization): `scripts/release.sh --check-only`
+- Build signed, notarized multi-channel DMG (`Stable` / `Preview` / `Beta`): `scripts/release.sh`
+- Publish GitHub Release (with `scripts/make_update_feed.py` for Stable feeds): `scripts/publish_release.sh`
+- Publish Stable `updates.json` feed to `gh-pages`: `python3 scripts/publish_update_feed.py`
 - Regenerate the app icon PNGs: `../design-archive/icon-v3/export-appicon.sh c2r1-layered-seal Markode/Resources/Assets.xcassets/AppIcon.appiconset` (`scripts/generate_icon.swift` is legacy)
 - Never commit `Markode.xcodeproj`; `project.yml` is the single source of truth.
 
@@ -24,6 +31,7 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - **Schemas**: `PoolSnapshot.currentSchema` (`1`) and the exported bundle schema (`markode.bundle/1`) change only alongside an explicit migration note.
 - **Tivano wire contract**: Types in `Packages/MarkodeCore/Sources/MarkodeCore/Tivano/` mirror Tivano's `LocalControl.swift` framing and JSON encoding, and change only together with [docs/tivano-integration.md](docs/tivano-integration.md).
 - **Tests**: Every behavior change in `MarkodeCore` ships with a Swift Testing test in `Packages/MarkodeCore/Tests/MarkodeCoreTests/`.
+- **Versioning**: Use strict 3-part SemVer (`X.Y.Z`) for `MARKETING_VERSION` while keeping `MARKODE_RELEASE_VERSION` as `$(MARKETING_VERSION)` in `project.yml` (overridden for `-preview.N` / `-beta.N` prereleases); perform all version and monotonic build bumps via `scripts/bump_version.py` and run `scripts/release.sh --check-only` before releasing (see [ADR 0005](docs/decisions/0005-versioning-and-release-guards.md)).
 
 ## Signing
 
@@ -34,7 +42,7 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 
 - **No unsolicited foreground or TCC actions**: Do not launch `Markode.app`, trigger screen captures, steal window focus, or trigger Screen Recording / Accessibility prompts unless the owner explicitly asks in the current turn.
 - **Drafts only**: Markode never submits or sends a chat message. Tivano integration only appends to an open composer draft for human review.
-- **Local-only data**: Zero network access and zero telemetry. Captured frames and crops may contain sensitive screen contents; they remain under `~/Library/Application Support/Markode/` and leave it only via an explicit user delivery action.
+- **Local-only data**: Zero telemetry and no analytics. Captured frames, crops, and bundles may contain sensitive screen contents; they remain strictly local under `~/Library/Application Support/Markode/` and leave it only via an explicit user delivery action. The only outbound network access is read-only update manifest checks and notarized DMG downloads for the signed update channels (enabled only in Developer ID-signed Release builds; no channel preference, device identifier, or user data is sent).
 - **Cross-repo boundary**: Tivano-side changes are made in a task worktree of the Tivano repository under Tivano's own `AGENTS.md` (read it before the first edit), never in its long-lived checkout.
 
 ## Git
@@ -55,4 +63,6 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - ADR 0001: [docs/decisions/0001-standalone-app-and-tivano-draft-channel.md](docs/decisions/0001-standalone-app-and-tivano-draft-channel.md)
 - ADR 0002 (superseded): [docs/decisions/0002-ceramic-swallow-app-icon.md](docs/decisions/0002-ceramic-swallow-app-icon.md)
 - ADR 0003: [docs/decisions/0003-bicolor-ink-swallow-app-icon.md](docs/decisions/0003-bicolor-ink-swallow-app-icon.md)
+- ADR 0004: [docs/decisions/0004-native-update-channels-and-multi-channel-distribution.md](docs/decisions/0004-native-update-channels-and-multi-channel-distribution.md)
+- ADR 0005: [docs/decisions/0005-versioning-and-release-guards.md](docs/decisions/0005-versioning-and-release-guards.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)

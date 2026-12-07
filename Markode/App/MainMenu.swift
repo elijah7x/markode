@@ -11,6 +11,13 @@ enum MainMenu {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        let checkForUpdatesItem = NSMenuItem(
+            title: String(localized: "Check for Updates…"),
+            action: #selector(AppDelegate.checkForUpdates(_:)),
+            keyEquivalent: ""
+        )
+        checkForUpdatesItem.target = target
+        appMenu.addItem(checkForUpdatesItem)
         appMenu.addItem(.separator())
         let newCaptureItem = NSMenuItem(
             title: String(localized: "New Capture"),

@@ -41,8 +41,8 @@
 
 | Layer | Target | Responsibilities | Allowed Frameworks |
 | --- | --- | --- | --- |
-| Core | `MarkodeCore` (`Packages/MarkodeCore`) | Pixel geometry & 3×3 region hints (`Geometry`), session & fragment models (`CaptureSession`, `Fragment`), atomic persistence & retention pruning (`FragmentStore`), PNG I/O, cropping, numbered overview & contact-sheet rendering (`ImageRendering`), attachment budgeting & contact-sheet packing (`DeliveryPlan`), `zh-Hans`/`en` prompt formatting (`PromptComposer`), bundle export (`BundleExporter`), Tivano Local Control wire framing, `AF_UNIX` socket validation, and client (`TivanoWire`, `TivanoSocket`, `TivanoClient`) | `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, `Darwin` |
-| App | `Markode` (`Markode/`) | App lifecycle & preferences (`App/`), main window with staged/delivered sidebar and fragment grid (`Main/`, hosted by `Tray/TrayController`), display freeze frame, window list snapshot, Vision OCR & full-screen annotation overlay (`Capture/`), Carbon global shortcut, menu-bar status item & optional floating trigger (`Entry/`), staging tray UI (`Tray/`), delivery orchestration & clipboard fallback (`Delivery/`), settings UI (`Settings/`) | `MarkodeCore`, `AppKit`, `SwiftUI`, `ScreenCaptureKit`, `Vision`, `Carbon` |
+| Core | `MarkodeCore` (`Packages/MarkodeCore`) | Pixel geometry & 3×3 region hints (`Geometry`), session & fragment models (`CaptureSession`, `Fragment`), atomic persistence & retention pruning (`FragmentStore`), PNG I/O, cropping, numbered overview & contact-sheet rendering (`ImageRendering`), attachment budgeting & contact-sheet packing (`DeliveryPlan`), `zh-Hans`/`en` prompt formatting (`PromptComposer`), bundle export (`BundleExporter`), Tivano Local Control wire framing, `AF_UNIX` socket validation, and client (`TivanoWire`, `TivanoSocket`, `TivanoClient`), native update channel & SemVer pre-release comparison, multi-source feed/GitHub Releases decoding, and bilingual release-note digestion (`Updates/UpdateFeed`, `Updates/ReleaseNotesDigest`) | `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, `Darwin` |
+| App | `Markode` (`Markode/`) | App lifecycle & preferences (`App/`), main window with staged/delivered sidebar and fragment grid (`Main/`, hosted by `Tray/TrayController`), display freeze frame, window list snapshot, Vision OCR & full-screen annotation overlay (`Capture/`), Carbon global shortcut, menu-bar status item & optional floating trigger (`Entry/`), staging tray UI (`Tray/`), delivery orchestration & clipboard fallback (`Delivery/`), native update checking, fail-closed DMG verification/replacement & channel display (`Updates/`), settings UI (`Settings/`) | `MarkodeCore`, `AppKit`, `SwiftUI`, `ScreenCaptureKit`, `Vision`, `Carbon`, `Security` |
 
 `Markode` depends on `MarkodeCore`; `MarkodeCore` has no knowledge of the UI layer.
 
@@ -69,6 +69,14 @@
    - If a running Tivano advertises `draftAppend`, Markode yields activation to that edition when **Bring Tivano to the front after sending** is on, sends `draftAppend` with `promptText` and `attachmentURLs`, and marks the fragments `.delivered` only when Tivano answers `state: "ended"`. A `bounds` / `attachment_room=<n>` rejection re-plans once with budget `n` and deletes the rejected bundle.
    - If Tivano is not running or does not yet advertise `draftAppend`, Markode deletes any bundle it exported for Tivano, copies a clipboard-ready prompt (with backticked absolute file paths), and informs the user.
 5. At launch, hourly while running, after every delivery, and when the setting changes, `AppModel.applyRetention()` runs the auto-discard policy, pruning staged fragments, delivered fragments, and exported bundles older than the configured period (see [Store Layout](#store-layout)); when set to never, pruning is skipped. It waits while a delivery is in flight, and capture adds a new session together with its first fragment in one store call (`FragmentStore.addFragment(in:framePNG:...)`), so pruning never removes either.
+
+### 3. In-App Updates
+
+The native zero-dependency updater follows the same `Markode (App) → MarkodeCore` split (see [ADR 0004](decisions/0004-native-update-channels-and-multi-channel-distribution.md)):
+
+- **`MarkodeCore/Updates/`**: Pure Swift channel rules (`Stable`, `Preview`, `Beta` as cumulative tiers), SemVer + pre-release ordering, multi-source `updates.json` and GitHub Releases JSON decoding (`UpdateFeed`), and bilingual release-note extraction (`ReleaseNotesDigest`), fully unit-tested offline.
+- **`Markode/Updates/`**: `UpdateChecker` reads the current build's `MarkodeReleaseVersion` (falling back to `CFBundleShortVersionString`), resolves `Stable` via static `updates.json` mirrors (`elijah.ac.cn` → `gh-pages` → `raw.githubusercontent.com`) with GitHub Releases API fallback, and resolves `Preview`/`Beta` via GitHub Releases API. `AppUpdater` enforces a fail-closed installation chain—HTTPS DMG download, SHA-256 verification, read-only mount, `SecStaticCode` designated-requirement signature validation (`dev.tivano.Markode`, team `5WF7HRPLRX`), `spctl` notarization assessment, and atomic bundle replacement—while `UpdateChannel+Display` provides localized channel metadata.
+- All three channels share `dev.tivano.Markode` so in-place updates and channel switches preserve macOS Screen Recording TCC consent and local tray data. Update checks and self-replacement are enabled only in Developer ID-signed Release builds.
 
 ## Store Layout
 
@@ -111,8 +119,9 @@ Deleting fragments removes `fragments/<id>/` and garbage-collects any `CaptureSe
 
 ## Privacy
 
-- Markode makes zero network connections and collects no analytics.
-- Full display frames can contain unrelated sensitive content. They live exclusively under `~/Library/Application Support/Markode/sessions/` until their fragments are deleted or pruned by the retention policy, and only exported bundles leave the store when the user explicitly delivers or copies items.
+- Markode collects zero telemetry and no analytics, and never transmits device identifiers, user data, or the selected update channel preference.
+- The sole outbound network access is read-only update checks against public static `updates.json` mirrors / the GitHub Releases API and downloading notarized release DMGs—enabled only in Developer ID-signed Release builds and verified fail-closed before installation (see [ADR 0004](decisions/0004-native-update-channels-and-multi-channel-distribution.md)).
+- Full display frames and crops can contain unrelated sensitive content. They live exclusively under `~/Library/Application Support/Markode/` (`sessions/`, `fragments/`, `bundles/`) until their fragments are deleted or pruned by the retention policy, are never accessed by the updater, and leave the store only when the user explicitly delivers or copies items.
 
 ## Extension Seams (Phase 2)
 

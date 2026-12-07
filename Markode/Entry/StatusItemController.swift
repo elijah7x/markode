@@ -69,6 +69,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let updateItem: NSMenuItem
+        if case .ready = AppUpdater.shared.phase {
+            updateItem = NSMenuItem(
+                title: String(localized: "Restart to Update"),
+                action: #selector(installUpdateNow(_:)),
+                keyEquivalent: ""
+            )
+        } else if case .available = UpdateChecker.shared.state {
+            updateItem = NSMenuItem(
+                title: String(localized: "Update Available…"),
+                action: #selector(openUpdateSettings(_:)),
+                keyEquivalent: ""
+            )
+        } else {
+            updateItem = NSMenuItem(
+                title: String(localized: "Check for Updates…"),
+                action: #selector(checkForUpdates(_:)),
+                keyEquivalent: ""
+            )
+        }
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         let quitItem = NSMenuItem(
             title: String(localized: "Quit Markode"),
             action: #selector(NSApplication.terminate(_:)),
@@ -87,6 +110,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func openSettings(_ sender: Any?) {
         model?.openSettings()
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        model?.checkForUpdates()
+    }
+
+    @objc private func openUpdateSettings(_ sender: Any?) {
+        model?.openSettings(tab: .updates)
+    }
+
+    @objc private func installUpdateNow(_ sender: Any?) {
+        model?.installUpdateNow()
     }
 }
 

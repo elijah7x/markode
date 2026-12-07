@@ -110,6 +110,7 @@ final class Preferences {
         static let showDelivered = "markode.showDelivered"
         static let legacyRetention = "markode.retention"
         static let autoDiscard = "markode.autoDiscard"
+        static let autoUpdateEnabled = "markode.autoUpdateEnabled"
     }
 
     private let defaults: UserDefaults
@@ -158,6 +159,14 @@ final class Preferences {
 
     var retention: RetentionPeriod = .sevenDays {
         didSet { defaults.set(retention.rawValue, forKey: Keys.autoDiscard) }
+    }
+
+    var autoUpdateEnabled: Bool = true {
+        didSet { defaults.set(autoUpdateEnabled, forKey: Keys.autoUpdateEnabled) }
+    }
+
+    var updateChannel: UpdateChannel = .stable {
+        didSet { defaults.set(updateChannel.rawValue, forKey: UpdateChannel.defaultsKey) }
     }
 
     init(
@@ -224,5 +233,14 @@ final class Preferences {
             self.retention = .never
             defaults.set(RetentionPeriod.never.rawValue, forKey: Keys.autoDiscard)
         }
+
+        if defaults.object(forKey: Keys.autoUpdateEnabled) != nil {
+            self.autoUpdateEnabled = defaults.bool(forKey: Keys.autoUpdateEnabled)
+        }
+
+        self.updateChannel = UpdateChannel.resolved(
+            from: defaults.string(forKey: UpdateChannel.defaultsKey),
+            fallback: UpdateChecker.bundleAppVersion(.main)?.channel ?? .stable
+        )
     }
 }
