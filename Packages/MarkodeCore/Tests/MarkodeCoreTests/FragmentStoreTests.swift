@@ -459,4 +459,188 @@ struct FragmentStoreTests {
         let crops = try fm.contentsOfDirectory(atPath: root.appendingPathComponent("fragments").path)
         #expect(crops.isEmpty)
     }
+
+    private func fragmentObjects(at poolURL: URL) throws -> [[String: Any]] {
+        let data = try Data(contentsOf: poolURL)
+        let poolJSON = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try #require(poolJSON["fragments"] as? [[String: Any]])
+    }
+
+    @Test
+    func annotationsPersistAndReloadAcrossStoreInstances() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try FragmentStore(root: root)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let rect = PixelRect(x: 10, y: 10, width: 30, height: 20)
+        let annotations: [FragmentAnnotation] = [
+            .arrow(from: PixelPoint(x: 12, y: 12), to: PixelPoint(x: 45, y: 38)),
+            .rect(PixelRect(x: 14, y: 14, width: 8, height: 6)),
+            .highlight(points: [PixelPoint(x: 20, y: 18), PixelPoint(x: 26, y: 18), PixelPoint(x: 26, y: 24)]),
+        ]
+        let secondAnnotations: [FragmentAnnotation] = [
+            .arrow(from: PixelPoint(x: 11, y: 11), to: PixelPoint(x: 39, y: 29)),
+        ]
+        let session = CaptureSession(
+            createdAt: t0,
+            frontmostApp: nil,
+            frameSize: PixelSize(width: 80, height: 60),
+            scale: 2.0,
+            windows: []
+        )
+
+        // Both addFragment overloads take annotations ahead of createdAt and keep them on the fragment.
+        let first = try await store.addFragment(
+            in: session,
+            framePNG: Data([0x89, 0x50, 0x4E, 0x47]),
+            rect: rect,
+            note: "Arrow to the clipped label",
+            window: nil,
+            region: .topLeft,
+            nearbyText: ["Save"],
+            cropPNG: Data([0x01]),
+            annotations: annotations,
+            createdAt: t0
+        )
+        #expect(first.annotations == annotations)
+
+        let second = try await store.addFragment(
+            sessionID: session.id,
+            rect: rect,
+            note: "Only an arrow",
+            window: nil,
+            region: nil,
+            nearbyText: [],
+            cropPNG: Data([0x02]),
+            annotations: secondAnnotations,
+            createdAt: t0.addingTimeInterval(10)
+        )
+        #expect(second.annotations == secondAnnotations)
+
+        // pool.json carries them under "annotations" on each fragment.
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+        let stored = try fragmentObjects(at: poolURL)
+        let storedFirst = try #require(stored.first { $0["id"] as? String == first.id.uuidString })
+        let storedSecond = try #require(stored.first { $0["id"] as? String == second.id.uuidString })
+        let kinds = { (fragment: [String: Any]) -> [String]? in
+            (fragment["annotations"] as? [[String: Any]])?.compactMap { $0["kind"] as? String }
+        }
+        #expect(kinds(storedFirst) == ["arrow", "rect", "highlight"])
+        #expect(kinds(storedSecond) == ["arrow"])
+
+        // A fresh store instance reloads them identically.
+        let reloaded = try FragmentStore(root: root)
+        let snapshot = await reloaded.snapshot()
+        #expect(snapshot.fragments.first(where: { $0.id == first.id })?.annotations == annotations)
+        #expect(snapshot.fragments.first(where: { $0.id == second.id })?.annotations == secondAnnotations)
+        #expect(await store.snapshot() == snapshot)
+
+        // In-place mutations keep the annotations.
+        try await reloaded.updateNote(first.id, note: "Edited")
+        try await reloaded.setStatus([first.id], to: .delivered, at: t0.addingTimeInterval(60))
+        try await reloaded.updateNearbyText(second.id, lines: ["Cancel"])
+        let mutated = try #require(await reloaded.snapshot().fragments.first { $0.id == first.id })
+        #expect(mutated.note == "Edited")
+        #expect(mutated.status == .delivered)
+        #expect(mutated.annotations == annotations)
+        let third = try FragmentStore(root: root)
+        #expect(await third.snapshot().fragments.first(where: { $0.id == second.id })?.annotations == secondAnnotations)
+    }
+
+    @Test
+    func fragmentsWithoutAnnotationsStayNilAndOmitTheKey() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try FragmentStore(root: root)
+        let session = CaptureSession(frontmostApp: nil, frameSize: PixelSize(width: 80, height: 60), scale: 2.0, windows: [])
+        try await store.addSession(session, framePNG: Data([0x89, 0x50, 0x4E, 0x47]))
+        let rect = PixelRect(x: 4, y: 4, width: 20, height: 20)
+
+        let viaSession = try await store.addFragment(
+            in: session, framePNG: Data([0x00]), rect: rect, note: "a", window: nil, region: nil,
+            nearbyText: [], cropPNG: Data([0x01])
+        )
+        let viaID = try await store.addFragment(
+            sessionID: session.id, rect: rect, note: "b", window: nil, region: nil, nearbyText: [], cropPNG: Data([0x02])
+        )
+        #expect(viaSession.annotations == nil)
+        #expect(viaID.annotations == nil)
+
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+        let stored = try fragmentObjects(at: poolURL)
+        #expect(stored.count == 2)
+        #expect(stored.allSatisfy({ !$0.keys.contains("annotations") }))
+        let poolText = try String(contentsOf: poolURL, encoding: .utf8)
+        #expect(!poolText.contains("annotations"))
+
+        let reloaded = try FragmentStore(root: root)
+        let snapshot = await reloaded.snapshot()
+        #expect(snapshot.fragments.count == 2)
+        #expect(snapshot.fragments.allSatisfy({ $0.annotations == nil }))
+    }
+
+    @Test
+    func legacyPoolWithoutAnnotationsKeyDecodesCleanly() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let sessionID = "11111111-2222-3333-4444-555555555555"
+        let fragmentID = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        // A pool.json as written before annotations existed: fragments have no "annotations" key.
+        let legacyJSON = """
+        {
+          "schema" : 1,
+          "nextNumber" : 2,
+          "sessions" : [
+            {
+              "createdAt" : "2026-12-01T08:00:00Z",
+              "frameSize" : { "height" : 600, "width" : 800 },
+              "id" : "\(sessionID)",
+              "scale" : 2,
+              "windows" : [ ]
+            }
+          ],
+          "fragments" : [
+            {
+              "createdAt" : "2026-12-01T08:00:00Z",
+              "id" : "\(fragmentID)",
+              "nearbyText" : [ "Save" ],
+              "note" : "Legacy",
+              "number" : 1,
+              "rect" : { "height" : 50, "width" : 50, "x" : 10, "y" : 10 },
+              "region" : "top-left",
+              "sessionID" : "\(sessionID)",
+              "status" : "staged"
+            }
+          ]
+        }
+        """
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+        try Data(legacyJSON.utf8).write(to: poolURL)
+
+        let store = try FragmentStore(root: root)
+        let snapshot = await store.snapshot()
+        #expect(snapshot.sessions.count == 1)
+        #expect(snapshot.fragments.count == 1)
+        let fragment = try #require(snapshot.fragments.first)
+        #expect(fragment.id == UUID(uuidString: fragmentID))
+        #expect(fragment.number == 1)
+        #expect(fragment.note == "Legacy")
+        #expect(fragment.annotations == nil)
+        // The file was not quarantined as corrupt.
+        #expect(fm.fileExists(atPath: poolURL.path))
+        #expect(try fm.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("pool.corrupt-") }.isEmpty)
+
+        // Re-saving keeps the key absent.
+        try await store.updateNote(fragment.id, note: "Edited")
+        let rewritten = try fragmentObjects(at: poolURL)
+        #expect(rewritten.count == 1)
+        #expect(rewritten[0]["note"] as? String == "Edited")
+        #expect(!rewritten[0].keys.contains("annotations"))
+        #expect(await store.snapshot().nextNumber == 2)
+    }
 }

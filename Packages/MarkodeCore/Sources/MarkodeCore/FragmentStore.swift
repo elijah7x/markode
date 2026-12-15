@@ -1,5 +1,7 @@
 import Foundation
 
+/// Migration note: `Fragment.annotations` is strictly additive under schema `1`;
+/// downgrading to an older version that writes `pool.json` will drop `annotations`.
 public struct PoolSnapshot: Codable, Equatable, Sendable {
     public static let currentSchema: Int = 1
     public static let empty = PoolSnapshot(
@@ -146,6 +148,7 @@ public actor FragmentStore {
         region: RegionHint?,
         nearbyText: [String],
         cropPNG: Data,
+        annotations: [FragmentAnnotation] = [],
         createdAt: Date = Date()
     ) throws -> Fragment {
         guard pool.sessions.contains(where: { $0.id == sessionID }) else {
@@ -168,7 +171,8 @@ public actor FragmentStore {
             region: region,
             nearbyText: nearbyText,
             status: .staged,
-            deliveredAt: nil
+            deliveredAt: nil,
+            annotations: annotations.isEmpty ? nil : annotations
         )
         pool.fragments.append(fragment)
         try savePool()
@@ -188,6 +192,7 @@ public actor FragmentStore {
         region: RegionHint?,
         nearbyText: [String],
         cropPNG: Data,
+        annotations: [FragmentAnnotation] = [],
         createdAt: Date = Date()
     ) throws -> Fragment {
         let previous = pool
@@ -205,6 +210,7 @@ public actor FragmentStore {
                 region: region,
                 nearbyText: nearbyText,
                 cropPNG: cropPNG,
+                annotations: annotations,
                 createdAt: createdAt
             )
         } catch {

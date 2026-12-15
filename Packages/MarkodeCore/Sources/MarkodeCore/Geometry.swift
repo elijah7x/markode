@@ -11,6 +11,31 @@ public struct PixelSize: Codable, Hashable, Sendable {
     }
 }
 
+/// A point in frame pixels: origin top-left, y grows downward.
+public struct PixelPoint: Codable, Hashable, Sendable {
+    public var x: Int
+    public var y: Int
+
+    public init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+
+    public init(_ point: CGPoint) {
+        if !point.x.isFinite || !point.y.isFinite {
+            self.x = 0
+            self.y = 0
+            return
+        }
+        self.x = Int(point.x.rounded())
+        self.y = Int(point.y.rounded())
+    }
+
+    public var cgPoint: CGPoint {
+        CGPoint(x: x, y: y)
+    }
+}
+
 /// A rectangle in frame pixels: origin top-left, y grows downward.
 public struct PixelRect: Codable, Hashable, Sendable {
     public var x: Int
@@ -92,6 +117,17 @@ public struct PixelRect: Codable, Hashable, Sendable {
         let nh = maxY - ny
         guard nw > 0, nh > 0 else { return nil }
         return PixelRect(x: nx, y: ny, width: nw, height: nh)
+    }
+
+    /// Smallest rectangle enclosing both `self` and `other`.
+    public func union(_ other: PixelRect) -> PixelRect {
+        if isEmpty { return other }
+        if other.isEmpty { return self }
+        let minX = min(x, other.x)
+        let minY = min(y, other.y)
+        let maxX = max(x + width, other.x + other.width)
+        let maxY = max(y + height, other.y + other.height)
+        return PixelRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// Moves every edge outward by `amount` (inward when negative).

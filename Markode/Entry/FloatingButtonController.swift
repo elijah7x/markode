@@ -34,10 +34,10 @@ private struct FloatingButtonContentView: View {
             if model.stagedCount > 0 {
                 Text("\(model.stagedCount)")
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(Theme.markCoral, in: Capsule())
+                    .background(Theme.accent, in: Capsule())
                     .offset(x: -1, y: 1)
             }
         }

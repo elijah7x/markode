@@ -5,6 +5,7 @@ enum MainMenu {
         let mainMenu = NSMenu()
 
         let appMenuItem = NSMenuItem()
+        appMenuItem.title = "Markode"
         let appMenu = NSMenu()
         appMenu.addItem(
             withTitle: String(localized: "About Markode"),
@@ -44,6 +45,7 @@ enum MainMenu {
 
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: String(localized: "Edit"))
+        editMenuItem.title = editMenu.title
         editMenu.addItem(
             withTitle: String(localized: "Undo"),
             action: Selector(("undo:")),
@@ -73,6 +75,11 @@ enum MainMenu {
             keyEquivalent: "v"
         )
         editMenu.addItem(
+            withTitle: String(localized: "Delete"),
+            action: #selector(NSText.delete(_:)),
+            keyEquivalent: ""
+        )
+        editMenu.addItem(
             withTitle: String(localized: "Select All"),
             action: #selector(NSText.selectAll(_:)),
             keyEquivalent: "a"
@@ -82,6 +89,7 @@ enum MainMenu {
 
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: String(localized: "Window"))
+        windowMenuItem.title = windowMenu.title
         windowMenu.addItem(
             withTitle: String(localized: "Minimize"),
             action: #selector(NSWindow.performMiniaturize(_:)),
@@ -105,5 +113,27 @@ enum MainMenu {
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = mainMenu
+    }
+
+    static func ensureDictationMenuItem() {
+        guard let editMenu = NSApp.mainMenu?.items.compactMap(\.submenu).first(where: { submenu in
+            submenu.items.contains { $0.action == #selector(NSText.paste(_:)) }
+        }) else {
+            return
+        }
+
+        let startDictation = Selector(("startDictation:"))
+        guard !editMenu.items.contains(where: { $0.action == startDictation }) else {
+            return
+        }
+
+        editMenu.addItem(.separator())
+        editMenu.addItem(
+            NSMenuItem(
+                title: String(localized: "Start Dictation…"),
+                action: startDictation,
+                keyEquivalent: ""
+            )
+        )
     }
 }

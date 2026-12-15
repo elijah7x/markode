@@ -41,7 +41,7 @@
 
 | Layer | Target | Responsibilities | Allowed Frameworks |
 | --- | --- | --- | --- |
-| Core | `MarkodeCore` (`Packages/MarkodeCore`) | Pixel geometry & 3×3 region hints (`Geometry`), session & fragment models (`CaptureSession`, `Fragment`), atomic persistence & retention pruning (`FragmentStore`), PNG I/O, cropping, numbered overview & contact-sheet rendering (`ImageRendering`), attachment budgeting & contact-sheet packing (`DeliveryPlan`), `zh-Hans`/`en` prompt formatting (`PromptComposer`), bundle export (`BundleExporter`), Tivano Local Control wire framing, `AF_UNIX` socket validation, and client (`TivanoWire`, `TivanoSocket`, `TivanoClient`) | `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, `Darwin` |
+| Core | `MarkodeCore` (`Packages/MarkodeCore`) | Pixel geometry & 3×3 region hints (`Geometry`), session, fragment & annotation models (`CaptureSession`, `Fragment`), atomic persistence & retention pruning (`FragmentStore`), PNG I/O, mosaic pixelation, clean/annotated cropping, numbered overview & contact-sheet rendering (`ImageRendering`), attachment budgeting & contact-sheet packing (`DeliveryPlan`), `zh-Hans`/`en` prompt formatting (`PromptComposer`), bundle export (`BundleExporter`), Tivano Local Control wire framing, `AF_UNIX` socket validation, and client (`TivanoWire`, `TivanoSocket`, `TivanoClient`) | `Foundation`, `CoreGraphics`, `ImageIO`, `CoreText`, `UniformTypeIdentifiers`, `Darwin` |
 | Updates | `AppUpdateKit` (`Packages/AppUpdateKit`) | Shared update channels & SemVer pre-release comparison, multi-source `updates.json` & GitHub Releases parsing (`UpdateFeed`), bilingual release-note digestion (`ReleaseNotesDigest`), periodic/manual checker (`UpdateChecker`), fail-closed DMG download, verification & atomic bundle installer (`UpdateDownloader`, `AppBundleInstaller`, `AppUpdater`), plus release CLI (`CLI/update_kit.py`); see [Packages/AppUpdateKit/README.md](../Packages/AppUpdateKit/README.md) | `Foundation`, `AppKit`, `CoreGraphics`, `CryptoKit`, `Observation`, `Security`, `Synchronization` |
 | App | `Markode` (`Markode/`) | App lifecycle & preferences (`App/`), main window with staged/delivered sidebar and fragment grid (`Main/`, hosted by `Tray/TrayController`), display freeze frame, window list snapshot, Vision OCR & full-screen annotation overlay (`Capture/`), Carbon global shortcut, menu-bar status item & optional floating trigger (`Entry/`), staging tray UI (`Tray/`), delivery orchestration & clipboard fallback (`Delivery/`), Markode update configuration, localized state/error copy & channel display (`Updates/`), settings UI (`Settings/`) | `MarkodeCore`, `AppUpdateKit`, `AppKit`, `SwiftUI`, `ScreenCaptureKit`, `Vision`, `Carbon`, `Security` |
 
@@ -53,11 +53,11 @@
 
 1. An enabled entry point triggers capture for the display currently under the mouse cursor.
 2. `WindowSnapshot` reads on-screen window bounds and titles via `CGWindowListCopyWindowInfo` (front-to-back) and converts bounds into display frame pixels; `ScreenCapturer` grabs a still `CGImage` of that display via `ScreenCaptureKit`.
-3. `OverlayController` covers the display with a borderless window showing the frozen frame so hover states and transient popovers remain visible while marking.
-4. When the user drags a box, types a note, and presses `Return`:
-   - On the first committed box of the capture, the app writes the full frozen PNG via `FragmentStore.addSession(_:framePNG:)`.
-   - `ImageRendering.crop` extracts a clean padded close-up from the unmarked frame; `CaptureSession.window(containing:)` and `RegionHint.locate(_:in:)` resolve window and 3×3 region metadata.
-   - `FragmentStore.addFragment(in:framePNG:...)` stores the session with its first fragment, assigns a monotonically increasing `#number`, writes `crop.png`, and atomically updates `pool.json`; the overlay does not wait for OCR.
+3. `OverlayController` covers the display with a borderless window showing the frozen frame so hover states and transient popovers remain visible while marking. Mosaic redactions are burned directly into the frozen frame before commit (`ImageRendering.pixelated`) so redacted pixels never reach stored `frame.png` or crops.
+4. When the user drags a box, optionally adds vector annotations (`arrow`, `rect`, `highlight`), types a note, and presses `Return`:
+   - On the first committed box of the capture, the app writes the full frozen PNG (including any pre-commit mosaic burn-in) via `FragmentStore.addSession(_:framePNG:)`.
+   - `ImageRendering.annotatedCrop` extracts a padded close-up from the frozen frame with any fragment annotations drawn on top (delegating to clean `ImageRendering.crop` when unannotated); `CaptureSession.window(containing:)` and `RegionHint.locate(_:in:)` resolve window and 3×3 region metadata.
+   - `FragmentStore.addFragment(in:framePNG:...)` stores the session with its first fragment (including optional `Fragment.annotations`), assigns a monotonically increasing `#number`, writes `crop.png`, and atomically updates `pool.json`; the overlay does not wait for OCR.
    - Afterwards a background task runs on-device Vision OCR in and around the box (at most 8 lines) and fills `nearbyText` via `FragmentStore.updateNearbyText(_:lines:)`. `TextRecognizer.warmUp()` loads the Vision models at launch, since the first accurate zh-Hans/en request in a process cold-loads them (measured at about 21 s).
 5. Pressing `Esc` closes the overlay; committed fragments persist in the staging tray across restarts.
 
@@ -65,7 +65,7 @@
 
 1. In the tray, the user selects staged fragments and triggers **Send to Tivano** or **Copy as Text**.
 2. `DeliveryPlan.make(fragments:sessions:attachmentBudget:)` orders items by `(session.createdAt, fragment.createdAt, fragment.number)`, assigns delivery-local numbers `1…n`, builds one overview per used session (`overview-<k>.png`) plus one close-up per item (`crop-<n>.png`), and assigns attachment slots to overviews first and crops second (`attachmentBudget = 8` for Tivano, `0` for plain text copy). When overviews and close-ups exceed the budget but at least one slot remains after the overviews, the plan keeps as many close-ups as possible as their own attachments and packs the rest, in order, onto contact sheets (`sheet-<s>.png`, at most `DeliveryPlan.maxCropsPerSheet = 6` close-ups each). Close-ups not attached on their own stay in the bundle and are listed by path.
-3. `BundleExporter.export(_:store:language:now:)` creates a unique bundle folder, renders downscaled annotated overviews (`maxLongSide = 2560`) with `#FF3B30` boxes and pill badges, copies close-up crops, renders contact sheets (numbered close-ups in a grid on a light gray sheet, also `maxLongSide = 2560`), writes the full details (`PromptComposer.compose`: per-item window, region, nearby text, attached image order, and all image paths) to `annotations.md`, writes the short draft text actually sent (`PromptComposer.composeDraft`: header, one `#n note` line per item, and the path of `annotations.md`) to `prompt.md`, and writes `manifest.json` (`markode.bundle/1`). On any error after directory creation, the incomplete bundle directory is removed.
+3. `BundleExporter.export(_:store:language:now:)` creates a unique bundle folder, renders downscaled annotated overviews (`maxLongSide = 2560`) with fragment annotations underneath numbered boxes and pill badges, copies close-up crops (and for annotated items also writes an unannotated `crop-<n>.raw.png` beside `crop-<n>.png` without consuming an attachment slot), renders contact sheets (numbered close-ups in a grid on a light gray sheet, also `maxLongSide = 2560`), writes the full details (`PromptComposer.compose`: per-item window, region, nearby text, attached image order, and all image paths) to `annotations.md`, writes the short draft text actually sent (`PromptComposer.composeDraft`: header, one `#n note` line per item, and the path of `annotations.md`) to `prompt.md`, and writes `manifest.json` (`markode.bundle/1`, with optional `rawCrop` and `annotations` keys on annotated items). On any error after directory creation, the incomplete bundle directory is removed.
 4. For **Send to Tivano**, `DeliveryCoordinator` probes/connects via `TivanoClient`:
    - If a running Tivano advertises `draftAppend`, Markode yields activation to that edition when **Bring Tivano to the front after sending** is on, sends `draftAppend` with `promptText` and `attachmentURLs`, and marks the fragments `.delivered` only when Tivano answers `state: "ended"`. A `bounds` / `attachment_room=<n>` rejection re-plans once with budget `n` and deletes the rejected bundle.
    - If Tivano is not running or does not yet advertise `draftAppend`, Markode deletes any bundle it exported for Tivano, copies a clipboard-ready prompt (with backticked absolute file paths), and informs the user.
@@ -93,8 +93,9 @@ Root directory: `~/Library/Application Support/Markode/`
     manifest.json                             # schema "markode.bundle/1"
     prompt.md                                 # short draft text that was sent or copied
     annotations.md                            # full details the draft points to
-    overview-1.png …                          # downscaled frames with numbered red boxes
-    crop-1.png …                              # clean close-ups matching delivery numbers 1…n
+    overview-1.png …                          # downscaled frames with annotations and numbered boxes
+    crop-1.png …                              # close-ups matching delivery numbers 1…n (annotated when marked)
+    crop-1.raw.png …                          # optional unannotated close-ups for annotated items (not attached)
     sheet-1.png …                             # contact sheets, only when close-ups exceed the attachment budget
 ```
 
@@ -102,7 +103,9 @@ Deleting fragments removes `fragments/<id>/` and garbage-collects any `CaptureSe
 
 **Retention (Auto-discard)**: `FragmentStore.prune(before:)` deletes staged fragments whose `createdAt`, delivered fragments whose `deliveredAt` (falling back to `createdAt`), and exported bundle folders whose creation date (falling back to content modification date) are older than the period chosen in Settings (1 day, 3 days, 7 days by default on fresh installs, or never; existing installations migrate to `never` until explicitly changed), along with any sessions left empty. **Delete Exported Bundles…** removes every bundle folder at once (`FragmentStore.deleteAllBundles()`); agents can then no longer open images that earlier drafts referenced by path.
 
-**Bundle schema note (2026-11-30)**: `markode.bundle/1` gained two additive fields without a version bump: the image `kind` `"sheet"` and the optional item key `sheet` (the contact sheet that shows the item's close-up). Readers must ignore unknown kinds and keys.
+**Pool schema note**: `PoolSnapshot.currentSchema` remains `1` with the addition of optional `Fragment.annotations`; the field is strictly additive, though downgrading to an older version that rewrites `pool.json` will drop `annotations`.
+
+**Bundle schema note**: `markode.bundle/1` gained additive fields without a version bump: image `kind` `"sheet"` and optional item key `sheet` (2026-11-30), plus optional item keys `rawCrop` (`crop-<n>.raw.png`) and `annotations` for annotated fragments. Readers must ignore unknown kinds and keys.
 
 ## Coordinate Spaces
 

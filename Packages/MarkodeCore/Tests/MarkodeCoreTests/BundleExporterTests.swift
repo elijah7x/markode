@@ -252,4 +252,166 @@ struct BundleExporterTests {
             )
         )
     }
+
+    private func readManifest(at url: URL) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    private func decodeAnnotations(_ value: Any?) throws -> [FragmentAnnotation]? {
+        guard let value else { return nil }
+        let data = try JSONSerialization.data(withJSONObject: value)
+        return try JSONDecoder().decode([FragmentAnnotation].self, from: data)
+    }
+
+    @Test
+    func exportWritesRawCropAndAnnotationsForAnnotatedFragment() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("markode-export-annotated-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try FragmentStore(root: root)
+        let frameImage = try makeSolidImage(width: 400, height: 300)
+        let framePNG = try #require(ImageRendering.pngData(frameImage))
+        let frameColor = try RGBAImage.read(frameImage)[0, 0]
+
+        let session = CaptureSession(
+            frontmostApp: AppContext(name: "DemoApp", bundleID: "dev.tivano.Demo"),
+            frameSize: PixelSize(width: 400, height: 300),
+            scale: 2.0,
+            windows: []
+        )
+        try await store.addSession(session, framePNG: framePNG)
+
+        let rect = PixelRect(x: 100, y: 100, width: 80, height: 60)
+        let annotations: [FragmentAnnotation] = [
+            // Runs through the centre of the mark.
+            .arrow(from: PixelPoint(x: 110, y: 130), to: PixelPoint(x: 170, y: 130)),
+            .rect(PixelRect(x: 120, y: 110, width: 20, height: 10)),
+            .highlight(points: [PixelPoint(x: 150, y: 140), PixelPoint(x: 165, y: 140), PixelPoint(x: 165, y: 155)]),
+        ]
+        let crop = try #require(ImageRendering.crop(frameImage, to: rect, padding: 10))
+        let cropPNG = try #require(ImageRendering.pngData(crop))
+        let fragment = try await store.addFragment(
+            sessionID: session.id,
+            rect: rect,
+            note: "Misaligned label",
+            window: nil,
+            region: .center,
+            nearbyText: [],
+            cropPNG: cropPNG,
+            annotations: annotations
+        )
+        #expect(fragment.annotations == annotations)
+
+        let plan = DeliveryPlan.make(fragments: [fragment], sessions: [session], attachmentBudget: 8)
+        let exported = try await BundleExporter.export(
+            plan,
+            store: store,
+            language: .en,
+            now: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+
+        let fm = FileManager.default
+        let cropURL = exported.directory.appendingPathComponent("crop-1.png")
+        let rawCropURL = exported.directory.appendingPathComponent("crop-1.raw.png")
+        #expect(fm.fileExists(atPath: cropURL.path))
+        #expect(fm.fileExists(atPath: rawCropURL.path))
+        #expect(ImageRendering.loadImage(at: cropURL) != nil)
+        let rawCrop = try #require(ImageRendering.loadImage(at: rawCropURL))
+        #expect(rawCrop.width > 0 && rawCrop.width <= 400)
+        #expect(rawCrop.height > 0 && rawCrop.height <= 300)
+
+        // The raw crop is the unannotated frame: the arrow runs through the mark's centre, so a
+        // render with annotations burned in would leave ink there and in the corner strips.
+        let rawPixels = try RGBAImage.read(rawCrop)
+        let centerX = rawCrop.width / 2
+        let centerY = rawCrop.height / 2
+        let isFrameColor = { (px: RGBA8) -> Bool in px.isNear(frameColor) }
+        let centre = PixelRect(x: centerX - 2, y: centerY - 2, width: 5, height: 5)
+        #expect(rawPixels.count(in: centre, where: isFrameColor) == 25)
+        #expect(rawPixels[0, 0].isNear(frameColor))
+        #expect(rawPixels[rawCrop.width - 1, rawCrop.height - 1].isNear(frameColor))
+
+        // manifest.json: rawCrop and annotations are additive; schema and image lists are unchanged.
+        let manifest = try readManifest(at: exported.manifestURL)
+        #expect(manifest["schema"] as? String == "markode.bundle/1")
+        let manifestItems = try #require(manifest["items"] as? [[String: Any]])
+        #expect(manifestItems.count == 1)
+        let item = try #require(manifestItems.first)
+        #expect(item["number"] as? Int == 1)
+        #expect(item["crop"] as? String == "crop-1.png")
+        #expect(item["rawCrop"] as? String == "crop-1.raw.png")
+        #expect(try decodeAnnotations(item["annotations"]) == annotations)
+
+        let manifestImages = try #require(manifest["images"] as? [[String: Any]])
+        #expect(manifestImages.map { $0["file"] as? String } == ["overview-1.png", "crop-1.png"])
+        #expect(exported.attachmentURLs.map(\.lastPathComponent) == ["overview-1.png", "crop-1.png"])
+        #expect(exported.imageURLs.map(\.lastPathComponent) == ["overview-1.png", "crop-1.png"])
+        #expect(!exported.attachmentURLs.contains(rawCropURL))
+        #expect(!exported.imageURLs.contains(rawCropURL))
+    }
+
+    @Test
+    func exportOmitsRawCropAndAnnotationsForPlainFragment() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("markode-export-plain-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try FragmentStore(root: root)
+        let frameImage = try makeSolidImage(width: 400, height: 300)
+        let framePNG = try #require(ImageRendering.pngData(frameImage))
+        let session = CaptureSession(
+            frontmostApp: AppContext(name: "DemoApp", bundleID: "dev.tivano.Demo"),
+            frameSize: PixelSize(width: 400, height: 300),
+            scale: 2.0,
+            windows: []
+        )
+        try await store.addSession(session, framePNG: framePNG)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let rect = PixelRect(x: 60, y: 40, width: 80, height: 60)
+        let crop = try #require(ImageRendering.crop(frameImage, to: rect, padding: 10))
+        let cropPNG = try #require(ImageRendering.pngData(crop))
+        // No annotations argument at all.
+        let plain = try await store.addFragment(
+            sessionID: session.id, rect: rect, note: "Plain", window: nil, region: .topLeft, nearbyText: [],
+            cropPNG: cropPNG, createdAt: t0
+        )
+        #expect(plain.annotations == nil)
+        // An explicitly empty list is not "non-empty" either.
+        let explicitEmpty = try await store.addFragment(
+            sessionID: session.id, rect: rect, note: "Explicitly empty", window: nil, region: .bottomRight, nearbyText: [],
+            cropPNG: cropPNG, annotations: [], createdAt: t0.addingTimeInterval(10)
+        )
+
+        let plan = DeliveryPlan.make(
+            fragments: [plain, explicitEmpty],
+            sessions: [session],
+            attachmentBudget: 8
+        )
+        let exported = try await BundleExporter.export(plan, store: store, language: .en, now: t0.addingTimeInterval(100))
+
+        let fm = FileManager.default
+        #expect(fm.fileExists(atPath: exported.directory.appendingPathComponent("crop-1.png").path))
+        #expect(fm.fileExists(atPath: exported.directory.appendingPathComponent("crop-2.png").path))
+        #expect(!fm.fileExists(atPath: exported.directory.appendingPathComponent("crop-1.raw.png").path))
+        #expect(!fm.fileExists(atPath: exported.directory.appendingPathComponent("crop-2.raw.png").path))
+
+        let manifest = try readManifest(at: exported.manifestURL)
+        #expect(manifest["schema"] as? String == "markode.bundle/1")
+        let manifestItems = try #require(manifest["items"] as? [[String: Any]])
+        #expect(manifestItems.count == 2)
+        let item1 = try #require(manifestItems.first { $0["number"] as? Int == 1 })
+        let item2 = try #require(manifestItems.first { $0["number"] as? Int == 2 })
+        // nil annotations: both keys are omitted.
+        #expect(!item1.keys.contains("rawCrop"))
+        #expect(!item1.keys.contains("annotations"))
+        // [] annotations: no raw crop is written; the list itself may be echoed.
+        #expect(!item2.keys.contains("rawCrop"))
+
+        let manifestImages = try #require(manifest["images"] as? [[String: Any]])
+        #expect(manifestImages.map { $0["file"] as? String } == ["overview-1.png", "crop-1.png", "crop-2.png"])
+        #expect(exported.attachmentURLs.map(\.lastPathComponent) == ["overview-1.png", "crop-1.png", "crop-2.png"])
+        #expect(exported.imageURLs.map(\.lastPathComponent) == ["overview-1.png", "crop-1.png", "crop-2.png"])
+    }
 }

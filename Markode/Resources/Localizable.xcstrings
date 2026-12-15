@@ -141,6 +141,16 @@
         }
       }
     },
+    "Add note…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加备注…"
+          }
+        }
+      }
+    },
     "Added %lld items to the %@ draft." : {
       "localizations" : {
         "zh-Hans" : {
@@ -177,6 +187,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "对未发送、已发送的标注及导出包均生效。"
+          }
+        }
+      }
+    },
+    "Arrow (⌘1)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "箭头 (⌘1)"
           }
         }
       }
@@ -591,6 +611,16 @@
         }
       }
     },
+    "Delete %lld Selected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除选中的 %lld 项"
+          }
+        }
+      }
+    },
     "Delete %lld selected marks?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -691,6 +721,16 @@
         }
       }
     },
+    "Deselect Group" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消本组选择"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "localizations" : {
         "zh-Hans" : {
@@ -737,6 +777,56 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "草稿语言"
+          }
+        }
+      }
+    },
+    "Drag edges to resize" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动边缘调整尺寸"
+          }
+        }
+      }
+    },
+    "Drag to blur area" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动打码遮挡"
+          }
+        }
+      }
+    },
+    "Drag to draw arrow" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动绘制箭头"
+          }
+        }
+      }
+    },
+    "Drag to draw rectangle" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动绘制矩形框"
+          }
+        }
+      }
+    },
+    "Drag to highlight" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动划重点"
           }
         }
       }
@@ -797,6 +887,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "入口"
+          }
+        }
+      }
+    },
+    "Exit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出"
           }
         }
       }
@@ -911,12 +1011,32 @@
         }
       }
     },
+    "Grid View" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网格视图"
+          }
+        }
+      }
+    },
     "Hide Floating Button" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐藏悬浮按钮"
+          }
+        }
+      }
+    },
+    "Highlighter (⌘3)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "荧光笔 (⌘3)"
           }
         }
       }
@@ -977,6 +1097,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上次检查：刚刚"
+          }
+        }
+      }
+    },
+    "List View" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列表视图"
           }
         }
       }
@@ -1077,6 +1207,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最小化"
+          }
+        }
+      }
+    },
+    "Mosaic (⌘4)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "马赛克 (⌘4)"
+          }
+        }
+      }
+    },
+    "Mosaic is only available before saving the first mark" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打码仅可在保存第一个标记前使用"
           }
         }
       }
@@ -1251,6 +1401,16 @@
         }
       }
     },
+    "Optional note (Return to save)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选填备注（回车保存）"
+          }
+        }
+      }
+    },
     "Paste" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1317,6 +1477,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "退出 Markode"
+          }
+        }
+      }
+    },
+    "Rectangle (⌘2)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "矩形框 (⌘2)"
           }
         }
       }
@@ -1391,6 +1561,26 @@
         }
       }
     },
+    "Right-click or Esc to cancel" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右键或按 Esc 取消"
+          }
+        }
+      }
+    },
+    "Right-click to delete" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右键删除"
+          }
+        }
+      }
+    },
     "Save" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1437,6 +1627,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全选"
+          }
+        }
+      }
+    },
+    "Select Group" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全选本组"
           }
         }
       }
@@ -1491,6 +1691,16 @@
         }
       }
     },
+    "Show More (%lld remaining)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示更多（剩余 %lld 项）"
+          }
+        }
+      }
+    },
     "Show in Finder" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1527,6 +1737,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂存中的条目不会被自动删除。"
+          }
+        }
+      }
+    },
+    "Start Dictation…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始听写…"
           }
         }
       }
@@ -1831,6 +2051,16 @@
         }
       }
     },
+    "Today" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天"
+          }
+        }
+      }
+    },
     "Try Again" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1867,6 +2097,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "撤销"
+          }
+        }
+      }
+    },
+    "Undo annotation (⌘Z)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销标注 (⌘Z)"
           }
         }
       }
@@ -2051,6 +2291,16 @@
         }
       }
     },
+    "Yesterday" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "昨天"
+          }
+        }
+      }
+    },
     "Zoom" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2067,6 +2317,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "·"
+          }
+        }
+      }
+    },
+    "⇧↩ New line" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇧↩ 换行"
           }
         }
       }

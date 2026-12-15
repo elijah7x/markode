@@ -4,6 +4,11 @@ import Foundation
 import MarkodeCore
 import Observation
 
+nonisolated enum WorkspaceLayout: String, CaseIterable, Hashable, Sendable {
+    case grid
+    case list
+}
+
 nonisolated enum TivanoTarget: String, CaseIterable, Hashable, Sendable {
     case automatic
     case release
@@ -112,6 +117,7 @@ final class Preferences {
         static let legacyRetention = "markode.retention"
         static let autoDiscard = "markode.autoDiscard"
         static let autoUpdateEnabled = "markode.autoUpdateEnabled"
+        static let workspaceLayout = "markode.workspaceLayout"
     }
 
     private let defaults: UserDefaults
@@ -168,6 +174,10 @@ final class Preferences {
 
     var updateChannel: UpdateChannel = .stable {
         didSet { defaults.set(updateChannel.rawValue, forKey: MarkodeUpdates.defaultsKeys.channel) }
+    }
+
+    var workspaceLayout: WorkspaceLayout = .grid {
+        didSet { defaults.set(workspaceLayout.rawValue, forKey: Keys.workspaceLayout) }
     }
 
     init(
@@ -243,5 +253,10 @@ final class Preferences {
             from: defaults.string(forKey: MarkodeUpdates.defaultsKeys.channel),
             fallback: MarkodeUpdates.bundleAppVersion(.main)?.channel ?? .stable
         )
+
+        if let raw = defaults.string(forKey: Keys.workspaceLayout),
+           let layout = WorkspaceLayout(rawValue: raw) {
+            self.workspaceLayout = layout
+        }
     }
 }

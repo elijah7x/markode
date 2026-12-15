@@ -72,22 +72,22 @@ enum Theme {
 
     // MARK: - Accents & Semantic
 
-    static let accent = adaptive(light: rgba(0x477A64), dark: rgba(0x72A890))
-    static let accentHover = adaptive(light: rgba(0x3C6955), dark: rgba(0x82B69F))
+    static let accent = adaptive(light: rgba(0x2F74D8), dark: rgba(0x589FF0))
+    static let accentHover = adaptive(light: rgba(0x2563BE), dark: rgba(0x6EADFA))
     static let accentSoft = adaptive(
-        light: rgba(0x477A64, alpha: 0.12),
-        dark: rgba(0x72A890, alpha: 0.16)
+        light: rgba(0x2F74D8, alpha: 0.11),
+        dark: rgba(0x589FF0, alpha: 0.16)
     )
-    static let onAccent = adaptive(light: rgba(0xFFFFFF), dark: rgba(0x0D1914))
+    static let onAccent = adaptive(light: rgba(0xFFFFFF), dark: rgba(0x0B1526))
 
-    static let markCoral = adaptive(light: rgba(0xC84B3C), dark: rgba(0xD96052))
+    // Hover-only and explicit confirmation destructive tokens (.destructiveOnHover / .dangerConfirm).
     static let danger = adaptive(light: rgba(0xC43E34), dark: rgba(0xE2665B))
     static let dangerSoft = adaptive(
         light: rgba(0xC43E34, alpha: 0.11),
         dark: rgba(0xE2665B, alpha: 0.15)
     )
 
-    static let statusReady = adaptive(light: rgba(0x477A64), dark: rgba(0x82B69F))
+    static let statusReady = adaptive(light: rgba(0x2F74D8), dark: rgba(0x589FF0))
     static let statusWarning = adaptive(light: rgba(0xB87428), dark: rgba(0xDAA054))
     static let statusNeutral = adaptive(light: rgba(0x7A889B), dark: rgba(0x7C8B9E))
 
@@ -96,6 +96,11 @@ enum Theme {
         green: 0x1C / 255.0,
         blue: 0x26 / 255.0
     )
+    static let badgeFill = Color(
+        red: Double(0x17) / 255.0,
+        green: Double(0x1C) / 255.0,
+        blue: Double(0x26) / 255.0
+    ).opacity(0.78)
 
     // MARK: - Layout Constants
 

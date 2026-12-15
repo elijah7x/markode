@@ -34,7 +34,14 @@ final class AppModel {
     /// Background OCR per newly saved mark; `send` waits for the selected ones.
     @ObservationIgnored private var pendingOCR: [UUID: Task<Void, Never>] = [:]
 
-    var snapshot: PoolSnapshot = .empty
+    var snapshot: PoolSnapshot = .empty {
+        didSet {
+            rebuildDerivedIndexes()
+        }
+    }
+    private(set) var sessionsByID: [UUID: CaptureSession] = [:]
+    private(set) var stagedFragments: [Fragment] = []
+    private(set) var deliveredFragments: [Fragment] = []
     var tivano: TivanoAvailability = .unknown
     var notice: Notice?
     var lastBundle: ExportedBundle?
@@ -45,11 +52,15 @@ final class AppModel {
     var selectedSettingsTab: SettingsTab = .entry
 
     var stagedCount: Int {
-        snapshot.fragments(withStatus: .staged).count
+        stagedFragments.count
     }
 
     var deliveredCount: Int {
-        snapshot.fragments(withStatus: .delivered).count
+        deliveredFragments.count
+    }
+
+    func session(for id: UUID) -> CaptureSession? {
+        sessionsByID[id]
     }
 
     var isUpdateReadyToInstall: Bool {
@@ -73,6 +84,38 @@ final class AppModel {
         self.store = store
         self.preferences = preferences
         self.delivery = DeliveryCoordinator(store: store, preferences: preferences)
+        rebuildDerivedIndexes()
+    }
+
+    private func rebuildDerivedIndexes() {
+        sessionsByID = Dictionary(
+            snapshot.sessions.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+
+        var staged: [Fragment] = []
+        var delivered: [Fragment] = []
+        staged.reserveCapacity(snapshot.fragments.count)
+        for fragment in snapshot.fragments {
+            switch fragment.status {
+            case .staged:
+                staged.append(fragment)
+            case .delivered:
+                delivered.append(fragment)
+            }
+        }
+        staged.reverse()
+        delivered.sort { lhs, rhs in
+            let lhsDate = lhs.deliveredAt ?? lhs.createdAt
+            let rhsDate = rhs.deliveredAt ?? rhs.createdAt
+            if lhsDate != rhsDate {
+                return lhsDate > rhsDate
+            }
+            return lhs.number > rhs.number
+        }
+
+        stagedFragments = staged
+        deliveredFragments = delivered
     }
 
     func start() {
@@ -126,7 +169,7 @@ final class AppModel {
             hotkeyRegistrationFailed = false
         }
 
-        if preferences.floatingButtonEnabled {
+        if preferences.floatingButtonEnabled && !isMarking {
             floatingButton?.show()
         } else {
             floatingButton?.hide()
@@ -151,26 +194,41 @@ final class AppModel {
         }
 
         isMarking = true
+        floatingButton?.hide()
         Task {
             do {
                 let frame = try await ScreenCapturer.freezeDisplayUnderMouse()
                 overlay?.present(frame)
             } catch {
                 isMarking = false
+                if preferences.floatingButtonEnabled {
+                    floatingButton?.show()
+                }
                 notice = Notice(text: error.localizedDescription, isError: true)
             }
         }
     }
 
-    func commitFragment(in frame: FrozenFrame, rect: PixelRect, note: String) async throws -> Fragment {
+    func commitFragment(
+        in frame: FrozenFrame,
+        rect: PixelRect,
+        note: String,
+        annotations: [FragmentAnnotation] = []
+    ) async throws -> Fragment {
         let window = frame.session.window(containing: rect)
         let container = window?.frame ?? PixelRect(size: frame.session.frameSize)
         let region = RegionHint.locate(rect, in: container)
-        let padding = Int((12.0 * frame.session.scale).rounded())
+        let basePadding = Int((12.0 * frame.session.scale).rounded())
+        let padding = annotations.isEmpty ? basePadding : max(basePadding, 16)
 
         let image = frame.image
         let cropTask = Task.detached(priority: .userInitiated) { () throws -> Data in
-            try Self.encodeCrop(image: image, rect: rect, padding: padding)
+            try Self.encodeCrop(
+                image: image,
+                rect: rect,
+                annotations: annotations,
+                padding: padding
+            )
         }
 
         let cropPNG = try await cropTask.value
@@ -184,7 +242,8 @@ final class AppModel {
             window: window,
             region: region,
             nearbyText: [],
-            cropPNG: cropPNG
+            cropPNG: cropPNG,
+            annotations: annotations
         )
         await reload()
 
@@ -210,6 +269,9 @@ final class AppModel {
 
     func markingEnded() {
         isMarking = false
+        if preferences.floatingButtonEnabled {
+            floatingButton?.show()
+        }
         Task {
             await reload()
             await applyRetention()
@@ -225,11 +287,20 @@ final class AppModel {
         }
     }
 
+    func deleteThrowing(_ ids: [UUID]) async throws {
+        guard !ids.isEmpty else { return }
+        try await store.delete(ids)
+        for id in ids {
+            pendingOCR.removeValue(forKey: id)?.cancel()
+        }
+        await ThumbnailLoader.shared.evict(ids)
+        await reload()
+    }
+
     func delete(_ ids: [UUID]) async {
         guard !ids.isEmpty else { return }
         do {
-            try await store.delete(ids)
-            await reload()
+            try await deleteThrowing(ids)
         } catch {
             notice = Notice(text: error.localizedDescription, isError: true)
         }
@@ -246,7 +317,7 @@ final class AppModel {
     }
 
     func deleteDelivered() async {
-        let ids = snapshot.fragments(withStatus: .delivered).map(\.id)
+        let ids = deliveredFragments.map(\.id)
         await delete(ids)
     }
 
@@ -256,7 +327,12 @@ final class AppModel {
         do {
             let summary = try await store.prune(before: Date().addingTimeInterval(-interval))
             if summary.fragments > 0 {
+                await ThumbnailLoader.shared.removeAll()
                 await reload()
+                let activeIDs = Set(snapshot.fragments.map(\.id))
+                for id in Array(pendingOCR.keys) where !activeIDs.contains(id) {
+                    pendingOCR.removeValue(forKey: id)?.cancel()
+                }
             }
             if let lastBundle, !FileManager.default.fileExists(atPath: lastBundle.directory.path) {
                 self.lastBundle = nil
@@ -364,9 +440,20 @@ final class AppModel {
     private nonisolated static func encodeCrop(
         image: SendableImage,
         rect: PixelRect,
+        annotations: [FragmentAnnotation],
         padding: Int
     ) throws -> Data {
-        guard let cropped = ImageRendering.crop(image.cgImage, to: rect, padding: padding),
+        let cropped: CGImage? = if annotations.isEmpty {
+            ImageRendering.crop(image.cgImage, to: rect, padding: padding)
+        } else {
+            ImageRendering.annotatedCrop(
+                image.cgImage,
+                markRect: rect,
+                annotations: annotations,
+                padding: padding
+            )
+        }
+        guard let cropped,
               let data = ImageRendering.pngData(cropped) else {
             throw CaptureError.captureFailed(String(localized: "Couldn't crop the marked area."))
         }

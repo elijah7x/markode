@@ -94,28 +94,23 @@ public enum PromptComposer {
 
         switch language {
         case .zhHans:
-            lines.append("请按下面 \(n) 处界面标注修改，编号对应截图中的红框：")
+            lines.append("请按下面 \(n) 处界面标注修改，编号对应截图中的蓝框：")
         case .en:
             if n == 1 {
-                lines.append("Please make this UI change. The number matches the red box in the screenshots:")
+                lines.append("Please make this UI change. The number matches the blue box in the screenshots:")
             } else {
-                lines.append("Please make these \(n) UI changes. Numbers match the red boxes in the screenshots:")
+                lines.append("Please make these \(n) UI changes. Numbers match the blue boxes in the screenshots:")
             }
         }
 
         for item in plan.items {
-            let collapsed = item.fragment.note
-                .split(whereSeparator: \.isWhitespace)
-                .joined(separator: " ")
-            let noteText: String
-            if collapsed.isEmpty {
-                noteText = language == .zhHans
-                    ? "（未填写备注，见截图）"
-                    : "(no note; see the screenshot)"
-            } else {
-                noteText = collapsed
-            }
-            lines.append("#\(item.number) \(noteText)")
+            lines.append(
+                formatDraftNote(
+                    item.fragment.note,
+                    itemNumber: item.number,
+                    language: language
+                )
+            )
         }
 
         let k = plan.attachedImages.count
@@ -140,6 +135,65 @@ public enum PromptComposer {
         return lines.joined(separator: "\n")
     }
 
+    private static func formatDraftNote(
+        _ rawNote: String,
+        itemNumber: Int,
+        language: PromptLanguage
+    ) -> String {
+        let normalized = rawNote
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        var rawLines = normalized
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                var s = String(line)
+                while let last = s.last, last == " " || last == "\t" {
+                    s.removeLast()
+                }
+                return s
+            }
+
+        while rawLines.first?.isEmpty == true {
+            rawLines.removeFirst()
+        }
+        while rawLines.last?.isEmpty == true {
+            rawLines.removeLast()
+        }
+
+        let prefix = "#\(itemNumber) "
+        guard !rawLines.isEmpty else {
+            let placeholder = language == .zhHans
+                ? "（未填写备注，见截图）"
+                : "(no note; see the screenshot)"
+            return prefix + placeholder
+        }
+
+        if rawLines.count == 1 {
+            let single = rawLines[0].drop { $0 == " " || $0 == "\t" }
+            return prefix + single
+        }
+
+        let nonEmpty = rawLines.filter { !$0.isEmpty }
+        let allLeadingSpaces = nonEmpty.allSatisfy { $0.first != "\t" }
+        let allLeadingTabs = nonEmpty.allSatisfy { $0.first != " " }
+        let commonDrop: Int
+        if allLeadingSpaces {
+            commonDrop = nonEmpty.map { $0.prefix { $0 == " " }.count }.min() ?? 0
+        } else if allLeadingTabs {
+            commonDrop = nonEmpty.map { $0.prefix { $0 == "\t" }.count }.min() ?? 0
+        } else {
+            commonDrop = 0
+        }
+
+        let continuationIndent = String(repeating: " ", count: prefix.count)
+        return rawLines.enumerated().map { index, line in
+            guard !line.isEmpty else { return "" }
+            let dedented = String(line.dropFirst(commonDrop))
+            return index == 0 ? (prefix + dedented) : (continuationIndent + dedented)
+        }.joined(separator: "\n")
+    }
+
     static func appDisplayName(
         for fragment: Fragment,
         session: CaptureSession?,
@@ -157,12 +211,12 @@ public enum PromptComposer {
     private static func headerLine(count: Int, language: PromptLanguage) -> String {
         switch language {
         case .zhHans:
-            return "请按下面 \(count) 处界面标注修改。编号对应截图里的红框编号。"
+            return "请按下面 \(count) 处界面标注修改。编号对应截图里的蓝框编号。"
         case .en:
             if count == 1 {
-                return "Please make this UI change. The number matches the numbered red box in the screenshots."
+                return "Please make this UI change. The number matches the numbered blue box in the screenshots."
             }
-            return "Please make these \(count) UI changes. Numbers match the numbered red boxes in the screenshots."
+            return "Please make these \(count) UI changes. Numbers match the numbered blue boxes in the screenshots."
         }
     }
 

@@ -21,7 +21,7 @@ public enum BundleExporterError: Error, Equatable, Sendable {
 
 /// Schema `"markode.bundle/1"`.
 /// Migration note: keeping `"markode.bundle/1"` because adding image kind `"sheet"` and
-/// the optional item key `"sheet"` is strictly additive.
+/// the optional item keys `"sheet"`, `"rawCrop"`, and `"annotations"` is strictly additive.
 /// The bundle also contains `annotations.md` (full details) and `prompt.md` (the short text
 /// that was sent); the manifest schema itself is unchanged.
 private struct BundleManifest: Codable, Sendable {
@@ -45,7 +45,9 @@ private struct BundleManifestItem: Codable, Sendable {
     var nearbyText: [String]
     var overview: String
     var crop: String
+    var rawCrop: String?
     var sheet: String?
+    var annotations: [FragmentAnnotation]?
 }
 
 private struct BundleManifestImage: Codable, Sendable {
@@ -87,6 +89,7 @@ public enum BundleExporter {
         do {
             var sessionIndexByID: [UUID: Int] = [:]
             var sessionByID: [UUID: CaptureSession] = [:]
+            var frameImagesBySessionID: [UUID: CGImage] = [:]
 
             for (idx, session) in plan.sessions.enumerated() {
                 let k = idx + 1
@@ -97,10 +100,17 @@ public enum BundleExporter {
                 guard let frameImage = ImageRendering.loadImage(at: frameURL) else {
                     throw BundleExporterError.missingFrame(session.id)
                 }
+                frameImagesBySessionID[session.id] = frameImage
 
                 let marks = plan.items
                     .filter { $0.fragment.sessionID == session.id }
-                    .map { OverviewMark(number: $0.number, rect: $0.fragment.rect) }
+                    .map {
+                        OverviewMark(
+                            number: $0.number,
+                            rect: $0.fragment.rect,
+                            annotations: $0.fragment.annotations ?? []
+                        )
+                    }
 
                 let overviewKey = "overview-\(k)"
                 guard let annotated = ImageRendering.annotatedOverview(frameImage, marks: marks),
@@ -117,6 +127,7 @@ public enum BundleExporter {
             }
 
             var itemByNumber: [Int: DeliveryItem] = [:]
+            var rawCropByNumber: [Int: String] = [:]
             for item in plan.items {
                 if itemByNumber[item.number] == nil {
                     itemByNumber[item.number] = item
@@ -130,6 +141,31 @@ public enum BundleExporter {
                     isDirectory: false
                 )
                 try fm.copyItem(at: sourceURL, to: destinationURL)
+
+                if let annotations = item.fragment.annotations, !annotations.isEmpty {
+                    guard let frameImage = frameImagesBySessionID[item.fragment.sessionID] else {
+                        throw BundleExporterError.missingFrame(item.fragment.sessionID)
+                    }
+                    let session = sessionByID[item.fragment.sessionID]
+                    let padding = Int((12.0 * (session?.scale ?? 1.0)).rounded())
+                    let rawKey = "crop-\(item.number).raw"
+                    let rawFileName = "\(rawKey).png"
+                    guard let rawImage = ImageRendering.crop(
+                        frameImage,
+                        to: item.fragment.rect,
+                        padding: padding
+                    ),
+                        let rawPNG = ImageRendering.pngData(rawImage)
+                    else {
+                        throw BundleExporterError.renderFailed(rawKey)
+                    }
+                    let rawURL = bundleDirectory.appendingPathComponent(
+                        rawFileName,
+                        isDirectory: false
+                    )
+                    try rawPNG.write(to: rawURL, options: .atomic)
+                    rawCropByNumber[item.number] = rawFileName
+                }
             }
 
             var sheetByNumber: [Int: String] = [:]
@@ -200,6 +236,10 @@ public enum BundleExporter {
                     ? fragment.window?.title
                     : nil
 
+                let annotations = (fragment.annotations?.isEmpty == false)
+                    ? fragment.annotations
+                    : nil
+
                 return BundleManifestItem(
                     number: item.number,
                     fragmentID: fragment.id,
@@ -213,7 +253,9 @@ public enum BundleExporter {
                     nearbyText: fragment.nearbyText,
                     overview: "overview-\(overviewIndex).png",
                     crop: "crop-\(item.number).png",
-                    sheet: sheetByNumber[item.number]
+                    rawCrop: rawCropByNumber[item.number],
+                    sheet: sheetByNumber[item.number],
+                    annotations: annotations
                 )
             }
 

@@ -34,6 +34,16 @@ nonisolated struct FrozenFrame: Sendable {
     func framePNG() async throws -> Data {
         try await pngCache.data()
     }
+
+    func replacingImage(_ newImage: SendableImage) -> FrozenFrame {
+        FrozenFrame(
+            image: newImage,
+            session: session,
+            screenFrame: screenFrame,
+            displayID: displayID,
+            pngCache: PNGCache(image: newImage)
+        )
+    }
 }
 
 nonisolated enum CaptureError: LocalizedError, Sendable {

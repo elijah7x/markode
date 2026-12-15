@@ -5,13 +5,17 @@ import MarkodeCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        MainMenu.install(target: self)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let iconImage = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = iconImage
         }
 
-        MainMenu.install(target: self)
+        MainMenu.ensureDictationMenuItem()
 
         let store: FragmentStore
         do {
