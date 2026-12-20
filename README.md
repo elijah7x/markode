@@ -64,3 +64,7 @@ On first capture, macOS prompts for **Screen Recording** permission (**System Se
 - [docs/decisions/0004-native-update-channels-and-multi-channel-distribution.md](docs/decisions/0004-native-update-channels-and-multi-channel-distribution.md) — ADR on zero-dependency native update channels (`Stable`/`Preview`/`Beta`) and multi-channel notarized DMG distribution
 - [docs/decisions/0005-versioning-and-release-guards.md](docs/decisions/0005-versioning-and-release-guards.md) — ADR on strict SemVer policy, monotonic build numbers, release preflight guards, and symmetric prerelease checks
 - [docs/roadmap.md](docs/roadmap.md) — Phase 1 through Phase 3 plan
+
+## License
+
+Markode is licensed under **MITNC-1.0**. See [LICENSE](LICENSE) and [https://github.com/the-shop/mitnc](https://github.com/the-shop/mitnc).
