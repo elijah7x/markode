@@ -16,7 +16,7 @@ usage() {
     cat >&2 <<EOF
 Usage:
   [MARKODE_RELEASE_VERSION=<ver>] $0 --check-only [--release-version <ver>]
-  [MARKODE_TEAM_ID=5WF7HRPLRX] [NOTARY_PROFILE=<profile>] [MARKODE_RELEASE_VERSION=<ver>] $0 [all] [options]
+  [MARKODE_TEAM_ID=5WF7HRPLRX] [NOTARY_PROFILE=Notarize] [MARKODE_RELEASE_VERSION=<ver>] $0 [all] [options]
 
 Options:
   --check-only             Run upfront repository release preflight gates and exit without building.
@@ -32,7 +32,7 @@ Environment:
   MARKODE_TEAM_ID          Apple Developer Team ID (default: 5WF7HRPLRX).
   MARKODE_SIGNING_IDENTITY Explicit Developer ID Application identity (SHA-1 or full name).
   MARKODE_RELEASE_VERSION  Release version override when --release-version is omitted.
-  NOTARY_PROFILE           Keychain profile name for xcrun notarytool (required unless --skip-notarize or --check-only).
+  NOTARY_PROFILE           Keychain profile name for xcrun notarytool (default: Notarize).
   MARKODE_UPDATE_BASE_URL  HTTPS directory URL for Stable updates.json
                            (default: https://elijah.ac.cn/markode/releases/v<version>-<build>).
   MARKODE_RELEASE_NOTES    Optional path to release notes Markdown file (skips CHANGELOG.md check when non-empty).
@@ -124,7 +124,7 @@ if [[ $skip_notarize -eq 1 && $wait_for_notarization -eq 0 ]]; then
 fi
 
 team_id="${cli_team_id:-${MARKODE_TEAM_ID:-5WF7HRPLRX}}"
-profile="${cli_notary_profile:-${NOTARY_PROFILE:-}}"
+profile="${cli_notary_profile:-${NOTARY_PROFILE:-Notarize}}"
 if [[ $check_only -eq 0 ]]; then
     if [[ -z "$team_id" ]]; then
         echo "error: MARKODE_TEAM_ID must not be empty" >&2
@@ -534,11 +534,11 @@ fi
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 sign_details="$(codesign -dv --verbose=2 "$app" 2>&1)"
-printf '%s\n' "$sign_details" | grep -q '^Authority=Developer ID Application:' || {
+grep -q '^Authority=Developer ID Application:' <<<"$sign_details" || {
     echo "App is not signed with a Developer ID Application identity." >&2
     exit 1
 }
-printf '%s\n' "$sign_details" | grep -q 'flags=.*runtime' || {
+grep -q 'flags=.*runtime' <<<"$sign_details" || {
     echo "Hardened runtime is not enabled on $app." >&2
     exit 1
 }
