@@ -955,22 +955,6 @@
         }
       }
     },
-    "Credits & licenses" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Credits & licenses"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "致谢与许可"
-          }
-        }
-      }
-    },
     "Curate and manage your aesthetic assets so agents share your design sense" : {
       "localizations" : {
         "en" : {
@@ -1441,22 +1425,6 @@
         }
       }
     },
-    "Freeze-frame display capture" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Freeze-frame display capture"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "单屏定格截屏采集"
-          }
-        }
-      }
-    },
     "Gatekeeper did not accept the downloaded update." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1557,22 +1525,6 @@
         }
       }
     },
-    "In-app update checking, verification, and installation" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In-app update checking, verification, and installation"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "应用内更新检查、校验与安装"
-          }
-        }
-      }
-    },
     "Installing update…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1656,7 +1608,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "许可证"
+            "value" : "许可"
           }
         }
       }
@@ -1683,22 +1635,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "列表视图"
-          }
-        }
-      }
-    },
-    "MITNC-1.0 · Open-source notices" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MITNC-1.0 · Open-source notices"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MITNC-1.0 · 开源声明"
           }
         }
       }
@@ -1855,22 +1791,6 @@
         }
       }
     },
-    "Native macOS window, tray, and overlay interface" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Native macOS window, tray, and overlay interface"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "原生 macOS 窗口、托盘与标注浮层界面"
-          }
-        }
-      }
-    },
     "Needs Screen Recording permission" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2019,22 +1939,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仅接收正式版本，推荐日常使用。"
-          }
-        }
-      }
-    },
-    "On-device OCR for nearby context" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "On-device OCR for nearby context"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本地端侧文字识别"
           }
         }
       }

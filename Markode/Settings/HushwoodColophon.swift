@@ -1581,42 +1581,11 @@ private struct ColophonOptionalHelpModifier: ViewModifier {
     }
 }
 
-// MARK: - Credits & Licenses Content
+// MARK: - License Content
 
-/// Divider-free license statement, open-source/framework credits grid, and bundled LICENSE popover.
+/// Divider-free license statement, local-only footnote, and bundled LICENSE popover.
 struct MarkodeCreditsDisclosureContent: View {
     @State private var isLicensePopoverPresented = false
-
-    private static let columns = Array(
-        repeating: GridItem(.flexible(), spacing: 16, alignment: .topLeading),
-        count: 2
-    )
-
-    private struct CreditEntry: Identifiable {
-        let name: String
-        let role: LocalizedStringKey
-
-        var id: String { name }
-    }
-
-    private static let entries: [CreditEntry] = [
-        CreditEntry(
-            name: "AppUpdateKit",
-            role: "In-app update checking, verification, and installation"
-        ),
-        CreditEntry(
-            name: "ScreenCaptureKit",
-            role: "Freeze-frame display capture"
-        ),
-        CreditEntry(
-            name: "SwiftUI & AppKit",
-            role: "Native macOS window, tray, and overlay interface"
-        ),
-        CreditEntry(
-            name: "Vision",
-            role: "On-device OCR for nearby context"
-        ),
-    ]
 
     private static let bundledLicenseText: String = {
         guard let url = Bundle.main.url(forResource: "LICENSE", withExtension: nil),
@@ -1627,12 +1596,9 @@ struct MarkodeCreditsDisclosureContent: View {
     }()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("License")
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(Theme.inkSecondary)
                     Text(verbatim: "MIT + NO CLAUDE License (MITNC-1.0)")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Theme.inkPrimary)
@@ -1670,28 +1636,10 @@ struct MarkodeCreditsDisclosureContent: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 10) {
-                    ForEach(Self.entries) { entry in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: entry.name)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(Theme.inkPrimary)
-                            Text(entry.role)
-                                .font(.system(size: 11.5, weight: .regular))
-                                .foregroundStyle(Theme.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-
-                Text("Zero third-party runtime dependencies. Captured frames and crops remain strictly local on this Mac.")
-                    .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(Theme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Zero third-party runtime dependencies. Captured frames and crops remain strictly local on this Mac.")
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(Theme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 2)
         .frame(maxWidth: .infinity, alignment: .leading)

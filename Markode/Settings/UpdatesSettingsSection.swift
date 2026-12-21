@@ -551,12 +551,12 @@ struct UpdatesSettingsSection: View {
         }
     }
 
-    // MARK: - Layer 2C: Credits & Licenses Tray
+    // MARK: - Layer 2C: License Tray
 
     private var creditsTray: some View {
         ColophonMistDisclosureTray(
-            title: String(localized: "Credits & licenses"),
-            summary: String(localized: "MITNC-1.0 · Open-source notices"),
+            title: String(localized: "License"),
+            summary: "MITNC-1.0",
             isExpanded: isCreditsExpanded
         ) {
             withAnimation(toggleAnimation) {
