@@ -27,6 +27,8 @@ targets:
           - Resources/Info.plist
       - path: CHANGELOG.md
         buildPhase: resources
+      - path: LICENSE
+        buildPhase: resources
     dependencies:
       - package: MarkodeCore
       - package: AppUpdateKit

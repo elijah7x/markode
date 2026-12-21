@@ -7,11 +7,13 @@ enum MainMenu {
         let appMenuItem = NSMenuItem()
         appMenuItem.title = "Markode"
         let appMenu = NSMenu()
-        appMenu.addItem(
-            withTitle: String(localized: "About Markode"),
-            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+        let aboutItem = NSMenuItem(
+            title: String(localized: "About Markode"),
+            action: #selector(AppDelegate.openAbout(_:)),
             keyEquivalent: ""
         )
+        aboutItem.target = target
+        appMenu.addItem(aboutItem)
         let checkForUpdatesItem = NSMenuItem(
             title: String(localized: "Check for Updates…"),
             action: #selector(AppDelegate.checkForUpdates(_:)),

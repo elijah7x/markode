@@ -61,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model?.toggleSettings()
     }
 
+    @objc func openAbout(_ sender: Any?) {
+        model?.openSettings(tab: .about)
+    }
+
     @objc func checkForUpdates(_ sender: Any?) {
         model?.checkForUpdates()
     }

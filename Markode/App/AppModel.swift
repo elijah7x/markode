@@ -14,9 +14,14 @@ nonisolated enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case permissions
     case delivery
     case storage
-    case updates
+    case about
+    case hushwood
 
     var id: String { rawValue }
+
+    static var menuTabs: [SettingsTab] {
+        allCases.filter { $0 != .hushwood }
+    }
 }
 
 @Observable
@@ -408,7 +413,7 @@ final class AppModel {
     }
 
     func checkForUpdates() {
-        openSettings(tab: .updates)
+        openSettings(tab: .about)
         Task {
             await MarkodeUpdates.checker.checkNow()
         }

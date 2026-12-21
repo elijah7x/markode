@@ -29,10 +29,6 @@ struct MainSidebar: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeOut(duration: 0.14), value: model.isShowingSettings)
-
-            quietFooter
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
         }
         .frame(width: Theme.sidebarWidth)
         .task {
@@ -76,6 +72,9 @@ struct MainSidebar: View {
                 permissionWarningRow
                     .padding(.bottom, 8)
             }
+
+            quietFooter
+                .padding(.bottom, 10)
         }
         .padding(.top, 16)
         .padding(.horizontal, 10)
@@ -103,6 +102,16 @@ struct MainSidebar: View {
 
             WindowDragArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            HStack(spacing: 0) {
+                SettingsHushwoodFooterButton(isSelected: model.selectedSettingsTab == .hushwood) {
+                    model.selectedSettingsTab = .hushwood
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
         }
     }
 
@@ -470,7 +479,7 @@ private struct SettingsPageList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredSettingsIndex: Int?
 
-    private let tabs = Array(SettingsTab.allCases)
+    private let tabs = SettingsTab.menuTabs
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.rowSpacing) {
@@ -528,10 +537,11 @@ private struct SettingsPageList: View {
                     Circle()
                         .fill(Theme.statusWarning)
                         .frame(width: 6, height: 6)
-                } else if tab == .updates && hasAvailableUpdate {
+                } else if tab == .about && hasAvailableUpdate {
                     Circle()
                         .fill(Theme.accent)
-                        .frame(width: 6, height: 6)
+                        .frame(width: 7, height: 7)
+                        .accessibilityLabel(Text("Update available"))
                 }
             }
             .padding(.leading, 20)
@@ -597,8 +607,10 @@ private struct SettingsPageList: View {
             Text("Delivery")
         case .storage:
             Text("Storage")
-        case .updates:
-            Text("Updates")
+        case .about:
+            Text("About")
+        case .hushwood:
+            Text(verbatim: "hushwood")
         }
     }
 }

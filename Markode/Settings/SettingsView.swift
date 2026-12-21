@@ -15,12 +15,14 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 13) {
-                    pageTitle
+                    if showsPageTitle {
+                        pageTitle
+                    }
                     activeCategorySection
                 }
-                .frame(maxWidth: 640, alignment: .leading)
-                .padding(.horizontal, 36)
-                .padding(.top, 5)
+                .frame(maxWidth: isWideColophonTab ? 680 : 640, alignment: .leading)
+                .padding(.horizontal, isWideColophonTab ? 32 : 36)
+                .padding(.top, model.selectedSettingsTab == .hushwood ? 0 : 5)
                 .padding(.bottom, 48)
                 .frame(maxWidth: .infinity)
             }
@@ -74,10 +76,29 @@ struct SettingsView: View {
         }
     }
 
+    private var isWideColophonTab: Bool {
+        model.selectedSettingsTab == .about || model.selectedSettingsTab == .hushwood
+    }
+
+    private var showsPageTitle: Bool {
+        !isWideColophonTab
+    }
+
+    private var topStripHeight: CGFloat {
+        switch model.selectedSettingsTab {
+        case .hushwood:
+            20
+        case .about:
+            44
+        default:
+            54
+        }
+    }
+
     private var topStrip: some View {
         WindowDragArea()
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(height: topStripHeight)
     }
 
     private var pageTitle: some View {
@@ -91,8 +112,10 @@ struct SettingsView: View {
                 Text("Delivery")
             case .storage:
                 Text("Storage")
-            case .updates:
-                Text("Updates")
+            case .about:
+                Text("About")
+            case .hushwood:
+                Text(verbatim: "hushwood")
             }
         }
         .font(.system(size: 14, weight: .semibold))
@@ -112,8 +135,10 @@ struct SettingsView: View {
             deliverySection
         case .storage:
             storageSection
-        case .updates:
+        case .about:
             UpdatesSettingsSection()
+        case .hushwood:
+            HushwoodStudioPage()
         }
     }
 
