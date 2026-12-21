@@ -1,5 +1,7 @@
 # Markode
 
+Capture and stage fleeting ideas, then pass them to your ADE.
+
 Markode is a macOS menu-bar utility for developers reviewing UI changes alongside a coding agent. Instead of repeatedly taking screenshots, drawing boxes, switching apps, and pasting one issue at a time, you freeze the active display, drag boxes around every UI defect, type a short note per box, and stage them as numbered fragments. When ready, you pick staged fragments in the tray and deliver them together as a structured draft (overview screenshots with numbered red boxes, clean close-up crops, window/OCR context, and notes) into Tivano's composer or onto the clipboard. Markode never sends a chat message on your behalf; you review the draft and press send.
 
 ## Status
