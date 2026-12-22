@@ -111,9 +111,10 @@ final class Preferences {
         static let floatingButtonEnabled = "markode.floatingButtonEnabled"
         static let floatingButtonOrigin = "markode.floatingButtonOrigin"
         static let tivanoTarget = "markode.tivanoTarget"
+        static let deliveryTarget = "markode.deliveryTarget"
         static let activateTivanoAfterSend = "markode.activateTivanoAfterSend"
         static let promptLanguage = "markode.promptLanguage"
-        static let showDelivered = "markode.showDelivered"
+        static let legacyShowDelivered = "markode.showDelivered"
         static let legacyRetention = "markode.retention"
         static let autoDiscard = "markode.autoDiscard"
         static let autoUpdateEnabled = "markode.autoUpdateEnabled"
@@ -152,16 +153,20 @@ final class Preferences {
         didSet { defaults.set(tivanoTarget.rawValue, forKey: Keys.tivanoTarget) }
     }
 
+    var selectedDeliveryTarget: DeliveryTarget = .tivano {
+        didSet {
+            if let data = try? JSONEncoder().encode(selectedDeliveryTarget) {
+                defaults.set(data, forKey: Keys.deliveryTarget)
+            }
+        }
+    }
+
     var activateTivanoAfterSend: Bool = true {
         didSet { defaults.set(activateTivanoAfterSend, forKey: Keys.activateTivanoAfterSend) }
     }
 
     var promptLanguage: PromptLanguageSetting = .system {
         didSet { defaults.set(promptLanguage.rawValue, forKey: Keys.promptLanguage) }
-    }
-
-    var showDelivered: Bool = false {
-        didSet { defaults.set(showDelivered, forKey: Keys.showDelivered) }
     }
 
     var retention: RetentionPeriod = .sevenDays {
@@ -194,9 +199,10 @@ final class Preferences {
             || defaults.object(forKey: Keys.floatingButtonEnabled) != nil
             || defaults.object(forKey: Keys.floatingButtonOrigin) != nil
             || defaults.object(forKey: Keys.tivanoTarget) != nil
+            || defaults.object(forKey: Keys.deliveryTarget) != nil
             || defaults.object(forKey: Keys.activateTivanoAfterSend) != nil
             || defaults.object(forKey: Keys.promptLanguage) != nil
-            || defaults.object(forKey: Keys.showDelivered) != nil
+            || defaults.object(forKey: Keys.legacyShowDelivered) != nil
 
         if defaults.object(forKey: Keys.hotkeyEnabled) != nil {
             self.hotkeyEnabled = defaults.bool(forKey: Keys.hotkeyEnabled)
@@ -222,6 +228,11 @@ final class Preferences {
             self.tivanoTarget = target
         }
 
+        if let data = defaults.data(forKey: Keys.deliveryTarget),
+           let decoded = try? JSONDecoder().decode(DeliveryTarget.self, from: data) {
+            self.selectedDeliveryTarget = decoded
+        }
+
         if defaults.object(forKey: Keys.activateTivanoAfterSend) != nil {
             self.activateTivanoAfterSend = defaults.bool(forKey: Keys.activateTivanoAfterSend)
         }
@@ -229,10 +240,6 @@ final class Preferences {
         if let raw = defaults.string(forKey: Keys.promptLanguage),
            let setting = PromptLanguageSetting(rawValue: raw) {
             self.promptLanguage = setting
-        }
-
-        if defaults.object(forKey: Keys.showDelivered) != nil {
-            self.showDelivered = defaults.bool(forKey: Keys.showDelivered)
         }
 
         if let raw = defaults.string(forKey: Keys.autoDiscard),

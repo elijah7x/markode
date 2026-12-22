@@ -118,7 +118,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openUpdateSettings(_ sender: Any?) {
-        model?.openSettings(tab: .about)
+        model?.openSettings(section: .about)
     }
 
     @objc private func installUpdateNow(_ sender: Any?) {

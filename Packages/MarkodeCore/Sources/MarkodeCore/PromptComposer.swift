@@ -135,6 +135,15 @@ public enum PromptComposer {
         return lines.joined(separator: "\n")
     }
 
+    public static func composeSingleItem(
+        fragment: Fragment,
+        session: CaptureSession?,
+        language: PromptLanguage
+    ) -> String {
+        let item = DeliveryItem(number: fragment.number, fragment: fragment)
+        return itemBlock(item: item, session: session, language: language).joined(separator: "\n")
+    }
+
     private static func formatDraftNote(
         _ rawNote: String,
         itemNumber: Int,

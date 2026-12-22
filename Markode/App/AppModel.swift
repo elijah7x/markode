@@ -9,8 +9,17 @@ nonisolated struct Notice: Equatable, Sendable {
     var isError: Bool
 }
 
-nonisolated enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
-    case entry
+nonisolated struct PendingDelivery: Equatable, Sendable {
+    var fragmentIDs: [UUID]
+    var target: DeliveryTarget
+    var itemCount: Int
+    var estimatedImageCount: Int
+    var context: InspectedTargetContext?
+    var isInspecting: Bool
+}
+
+nonisolated enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case capture
     case permissions
     case delivery
     case storage
@@ -18,10 +27,6 @@ nonisolated enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case hushwood
 
     var id: String { rawValue }
-
-    static var menuTabs: [SettingsTab] {
-        allCases.filter { $0 != .hushwood }
-    }
 }
 
 @Observable
@@ -38,6 +43,11 @@ final class AppModel {
     @ObservationIgnored private var retentionLoop: Task<Void, Never>?
     /// Background OCR per newly saved mark; `send` waits for the selected ones.
     @ObservationIgnored private var pendingOCR: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var inspectTask: Task<Void, Never>?
+
+    var permissions: PermissionCompanionController {
+        PermissionCompanionController.shared
+    }
 
     var snapshot: PoolSnapshot = .empty {
         didSet {
@@ -48,13 +58,16 @@ final class AppModel {
     private(set) var stagedFragments: [Fragment] = []
     private(set) var deliveredFragments: [Fragment] = []
     var tivano: TivanoAvailability = .unknown
+    var discoveredTargets: [DiscoveredTarget] = []
+    var pendingDelivery: PendingDelivery? = nil
     var notice: Notice?
     var lastBundle: ExportedBundle?
     var isMarking: Bool = false
     var hotkeyRegistrationFailed: Bool = false
     var isSending: Bool = false
     var isShowingSettings: Bool = false
-    var selectedSettingsTab: SettingsTab = .entry
+    var isShowingHushwood: Bool = false
+    var settingsScrollTarget: SettingsSection? = nil
 
     var stagedCount: Int {
         stagedFragments.count
@@ -152,6 +165,7 @@ final class AppModel {
                 guard let self else { return false }
                 return !self.isMarking
                     && !self.isSending
+                    && self.pendingDelivery == nil
                     && !self.isShowingSettings
                     && NSApp.modalWindow == nil
                     && !(NSApp.isActive && NSApp.keyWindow != nil)
@@ -194,7 +208,7 @@ final class AppModel {
                 text: String(localized: "Grant Screen Recording access in System Settings to mark the screen."),
                 isError: true
             )
-            openSettings(tab: .permissions)
+            openSettings(section: .permissions)
             return
         }
 
@@ -363,11 +377,106 @@ final class AppModel {
         notice = nil
     }
 
+    private var activeTivanoEdition: TivanoEdition? {
+        switch tivano {
+        case .ready(let edition), .unsupported(let edition):
+            edition
+        case .unknown, .notRunning:
+            nil
+        }
+    }
+
     func refreshTivano() async {
         tivano = await delivery.availability()
     }
 
-    func send(_ ids: [UUID], via target: DeliveryTarget) async {
+    func refreshTargets() async {
+        await refreshTivano()
+        discoveredTargets = TargetInspector.discoverRunningTargets(tivanoStatus: tivano)
+    }
+
+    func selectDeliveryTarget(_ target: DeliveryTarget) {
+        preferences.selectedDeliveryTarget = target
+    }
+
+    func beginDeliveryConfirmation(for ids: [UUID]) {
+        guard !ids.isEmpty, !isSending else { return }
+        let idSet = Set(ids)
+        let selected = snapshot.fragments.filter { idSet.contains($0.id) }
+        guard !selected.isEmpty else { return }
+
+        let target = preferences.selectedDeliveryTarget
+        let plan = DeliveryPlan.make(
+            fragments: selected,
+            sessions: snapshot.sessions,
+            attachmentBudget: target.attachmentBudget
+        )
+        pendingDelivery = PendingDelivery(
+            fragmentIDs: selected.map(\.id),
+            target: target,
+            itemCount: selected.count,
+            estimatedImageCount: plan.attachedImages.count,
+            context: nil,
+            isInspecting: true
+        )
+        refreshPendingDeliveryContext()
+    }
+
+    func refreshPendingDeliveryContext() {
+        inspectTask?.cancel()
+        guard var current = pendingDelivery else { return }
+        let target = current.target
+        current.isInspecting = true
+        pendingDelivery = current
+
+        inspectTask = Task { [weak self] in
+            guard let self else { return }
+            if target.isTivano {
+                await self.refreshTivano()
+            }
+            guard !Task.isCancelled else { return }
+            let context = await TargetInspector.inspect(
+                target: target,
+                tivanoEdition: self.activeTivanoEdition
+            )
+            guard !Task.isCancelled else { return }
+            if var active = self.pendingDelivery, active.target == target {
+                active.context = context
+                active.isInspecting = false
+                self.pendingDelivery = active
+            }
+        }
+    }
+
+    func cancelPendingDelivery() {
+        inspectTask?.cancel()
+        inspectTask = nil
+        pendingDelivery = nil
+    }
+
+    func confirmPendingDelivery(copyOnlyFallback: Bool = false) async {
+        guard let pending = pendingDelivery, !pending.isInspecting, let confirmedContext = pending.context else {
+            return
+        }
+        inspectTask?.cancel()
+        inspectTask = nil
+        pendingDelivery = nil
+        await send(
+            pending.fragmentIDs,
+            via: pending.target,
+            copyOnlyFallback: copyOnlyFallback,
+            confirmedContext: confirmedContext,
+            pendingTemplate: pending
+        )
+    }
+
+    func send(
+        _ ids: [UUID],
+        via target: DeliveryTarget,
+        copyOnlyFallback: Bool = false,
+        confirmedContext: InspectedTargetContext? = nil,
+        pendingTemplate: PendingDelivery? = nil
+    ) async {
         guard !isSending else { return }
         isSending = true
 
@@ -376,25 +485,93 @@ final class AppModel {
             await pendingOCR[id]?.value
         }
         await reload()
-        let outcome = await delivery.deliver(ids, snapshot: snapshot, to: target)
+
+        if !copyOnlyFallback, let confirmedContext {
+            if target.isTivano {
+                await refreshTivano()
+            }
+            let latestContext = await TargetInspector.inspect(
+                target: target,
+                tivanoEdition: activeTivanoEdition
+            )
+            let contextChanged = !latestContext.isRunning
+                || latestContext.windowTitle != confirmedContext.windowTitle
+                || latestContext.conversationTitle != confirmedContext.conversationTitle
+            if contextChanged {
+                isSending = false
+                if var updatedPending = pendingTemplate {
+                    updatedPending.context = latestContext
+                    updatedPending.isInspecting = false
+                    pendingDelivery = updatedPending
+                }
+                notice = Notice(
+                    text: String(localized: "Active window in \(target.displayName) changed. Please review and confirm again."),
+                    isError: true
+                )
+                return
+            }
+        }
+
+        let outcome = await delivery.deliver(
+            ids,
+            snapshot: snapshot,
+            to: target,
+            copyOnlyFallback: copyOnlyFallback
+        )
         notice = outcome.notice
         if let bundle = outcome.bundle {
             lastBundle = bundle
         }
         await reload()
-        await refreshTivano()
+        await refreshTargets()
         isSending = false
         // Retention waits while a delivery reads its items' frames and crops; catch up now.
         await applyRetention()
+    }
+
+    func activateTargetApp(_ target: DeliveryTarget) {
+        let bundleIDs = DeliveryCoordinator.bundleIdentifiers(
+            for: target,
+            preferredTivano: activeTivanoEdition
+        )
+        for bundleID in bundleIDs {
+            if UniversalPaster.activateApp(bundleID: bundleID) {
+                return
+            }
+        }
+    }
+
+    func copyFragmentText(_ fragment: Fragment) async {
+        if let ocrTask = pendingOCR[fragment.id] {
+            await ocrTask.value
+            await reload()
+        }
+        let latest = snapshot.fragments.first(where: { $0.id == fragment.id }) ?? fragment
+        let text = PromptComposer.composeSingleItem(
+            fragment: latest,
+            session: session(for: latest.sessionID),
+            language: preferences.promptLanguage.resolved
+        )
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        notice = Notice(
+            text: String(localized: "Copied text for #\(latest.number)."),
+            isError: false
+        )
     }
 
     func openTray() {
         tray?.show()
     }
 
-    func openSettings(tab: SettingsTab? = nil) {
-        if let tab {
-            selectedSettingsTab = tab
+    func openSettings(section: SettingsSection? = nil) {
+        if section == .hushwood {
+            isShowingHushwood = true
+            settingsScrollTarget = nil
+        } else {
+            isShowingHushwood = false
+            settingsScrollTarget = section
         }
         isShowingSettings = true
         tray?.show()
@@ -402,6 +579,8 @@ final class AppModel {
 
     func closeSettings() {
         isShowingSettings = false
+        isShowingHushwood = false
+        settingsScrollTarget = nil
     }
 
     func toggleSettings() {
@@ -413,7 +592,7 @@ final class AppModel {
     }
 
     func checkForUpdates() {
-        openSettings(tab: .about)
+        openSettings(section: .about)
         Task {
             await MarkodeUpdates.checker.checkNow()
         }

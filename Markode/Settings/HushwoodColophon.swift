@@ -416,6 +416,62 @@ struct ColophonTotem: View {
     }
 }
 
+/// Compact top-right Settings header brand button opening the Hushwood studio colophon.
+struct SettingsHushwoodHeaderButton: View {
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    private var hoverAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.10)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.radiusRow, style: .continuous)
+        let fillOpacity: Double = isHovering ? 0.045 : 0
+        let foregroundOpacity: Double = isHovering ? 0.88 : 0.56
+
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image("HushwoodBrandSeal")
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 17, height: 17)
+                Image("HushwoodWordmark")
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(height: 12.5)
+            }
+            .foregroundStyle(Theme.inkPrimary.opacity(foregroundOpacity))
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background {
+                if fillOpacity > 0 {
+                    shape.fill(ColophonTheme.overlay(fillOpacity))
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .animation(hoverAnimation, value: isHovering)
+        .onHover { hovering in
+            guard isHovering != hovering else { return }
+            isHovering = hovering
+        }
+        .accessibilityLabel(Text(verbatim: "hushwood"))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 /// Standalone bottom-left Settings sidebar footer button aligned with the 20pt text axis of `SettingsPageList`.
 struct SettingsHushwoodFooterButton: View {
     let isSelected: Bool

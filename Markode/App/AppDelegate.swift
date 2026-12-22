@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appModel.openTray()
 
         if !ScreenRecordingPermission.isGranted {
-            appModel.openSettings(tab: .permissions)
+            appModel.openSettings(section: .permissions)
         }
     }
 
@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openAbout(_ sender: Any?) {
-        model?.openSettings(tab: .about)
+        model?.openSettings(section: .about)
     }
 
     @objc func checkForUpdates(_ sender: Any?) {

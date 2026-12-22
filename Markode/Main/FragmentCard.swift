@@ -4,6 +4,7 @@ import SwiftUI
 
 struct FragmentCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let fragment: Fragment
     let session: CaptureSession?
@@ -38,15 +39,11 @@ struct FragmentCard: View {
         .background {
             ZStack {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? Theme.cardSurface
-                            : (isHovering ? Theme.cardHover : Theme.cardSurface)
-                    )
+                    .fill(isHovering ? Theme.cardHover : Theme.cardSurface)
 
                 if isSelected {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(Theme.accent.opacity(0.045))
+                        .fill(Theme.accentSoft.opacity(0.6))
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -55,14 +52,15 @@ struct FragmentCard: View {
             }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(
-                    isSelected
-                        ? Theme.accent
-                        : (isHovering ? Theme.hairlineStrong : Theme.hairline),
-                    lineWidth: isSelected ? 1.5 : 0.5
-                )
-                .allowsHitTesting(false)
+            if isSelected {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Theme.accent, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            } else if isHovering || colorSchemeContrast == .increased {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Theme.hairlineStrong, lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
         }
         .contextMenu {
             contextMenuItems
@@ -191,11 +189,6 @@ struct FragmentCard: View {
         }
         .frame(height: 124)
         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusWell, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusWell, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
         .overlay(alignment: .topLeading) {
             numberBadge
                 .padding(8)
@@ -230,11 +223,6 @@ struct FragmentCard: View {
         }
         .frame(width: 68, height: 44)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
     }
 
     private var selectionToggleButton: some View {
@@ -415,6 +403,12 @@ struct FragmentCard: View {
             beginNoteEdit()
         }
 
+        Button("Copy Text") {
+            Task { await model.copyFragmentText(fragment) }
+        }
+
+        Divider()
+
         if fragment.status == .staged {
             Button("Mark as Delivered") {
                 onToggleStatus()
@@ -575,7 +569,7 @@ private struct CardSelectionToggleStyle: ToggleStyle {
                         .foregroundStyle(Theme.onAccent)
                 } else {
                     Circle()
-                        .fill(Theme.cardSurface.opacity(0.9))
+                        .fill(Theme.traySurface.opacity(0.92))
                     Circle()
                         .strokeBorder(Theme.hairlineStrong, lineWidth: 1)
                 }

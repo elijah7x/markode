@@ -10,13 +10,26 @@ private final class MarkodeWindow: NSWindow {
            event.keyCode == 53,
            event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
            attachedSheet == nil,
-           !(firstResponder is NSText),
-           model?.isShowingSettings == true
+           !(firstResponder is NSText)
         {
-            withAnimation(.easeOut(duration: 0.14)) {
-                model?.closeSettings()
+            if model?.pendingDelivery != nil {
+                if model?.isSending == false {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        model?.cancelPendingDelivery()
+                    }
+                }
+                return
+            } else if model?.isShowingHushwood == true {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    model?.isShowingHushwood = false
+                }
+                return
+            } else if model?.isShowingSettings == true {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    model?.closeSettings()
+                }
+                return
             }
-            return
         }
         super.sendEvent(event)
     }
@@ -30,11 +43,11 @@ private final class MarkodeWindow: NSWindow {
         guard !styleMask.contains(.fullScreen) else { return }
 
         let targets: [(NSWindow.ButtonType, CGFloat)] = [
-            (.closeButton, 26),
-            (.miniaturizeButton, 49),
-            (.zoomButton, 72),
+            (.closeButton, 18),
+            (.miniaturizeButton, 38),
+            (.zoomButton, 58),
         ]
-        let targetCenterYInWindow = frame.height - 31
+        let targetCenterYInWindow = frame.height - 26
 
         for (type, targetX) in targets {
             guard let button = standardWindowButton(type),
@@ -87,7 +100,7 @@ final class TrayController: NSObject, NSWindowDelegate {
             window?.positionTrafficLights()
         }
         Task {
-            await model?.refreshTivano()
+            await model?.refreshTargets()
         }
     }
 
@@ -187,7 +200,7 @@ final class TrayController: NSObject, NSWindowDelegate {
         newWindow.backgroundColor = Self.makeCanvasBackgroundColor()
         newWindow.isReleasedWhenClosed = false
         newWindow.isExcludedFromWindowsMenu = true
-        newWindow.minSize = NSSize(width: 780, height: 520)
+        newWindow.minSize = NSSize(width: 640, height: 460)
 
         let toolbar = NSToolbar(identifier: "MarkodeMainToolbar")
         toolbar.allowsUserCustomization = false
@@ -206,7 +219,7 @@ final class TrayController: NSObject, NSWindowDelegate {
         }
 
         newWindow.setContentSize(NSSize(width: 1000, height: 660))
-        newWindow.minSize = NSSize(width: 780, height: 520)
+        newWindow.minSize = NSSize(width: 640, height: 460)
         newWindow.center()
         newWindow.setFrameAutosaveName("MarkodeMain")
         newWindow.positionTrafficLights()
@@ -218,8 +231,8 @@ final class TrayController: NSObject, NSWindowDelegate {
     private nonisolated static func makeCanvasBackgroundColor() -> NSColor {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                ? NSColor(srgbRed: 0x12 / 255.0, green: 0x16 / 255.0, blue: 0x1F / 255.0, alpha: 1)
-                : NSColor(srgbRed: 0xF3 / 255.0, green: 0xF6 / 255.0, blue: 0xFA / 255.0, alpha: 1)
+                ? NSColor(srgbRed: 0x14 / 255.0, green: 0x15 / 255.0, blue: 0x19 / 255.0, alpha: 1)
+                : NSColor(srgbRed: 0xF7 / 255.0, green: 0xF7 / 255.0, blue: 0xF8 / 255.0, alpha: 1)
         }
     }
 }

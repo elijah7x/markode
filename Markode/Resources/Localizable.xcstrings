@@ -21,6 +21,36 @@
         }
       }
     },
+    "%@ doesn't support drafts yet. Update Tivano to send." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 暂不支持草稿，请更新 Tivano 后再发送。"
+          }
+        }
+      }
+    },
+    "%@ isn't running" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未在运行"
+          }
+        }
+      }
+    },
+    "%@ isn't running. Open it and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未在运行，请打开后再试。"
+          }
+        }
+      }
+    },
     "%lld" : {
       "localizations" : {
         "zh-Hans" : {
@@ -57,12 +87,32 @@
         }
       }
     },
+    "%lld images" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 张图片"
+          }
+        }
+      }
+    },
     "%lld marked" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "已标注 %lld 处"
+          }
+        }
+      }
+    },
+    "%lld marks" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 处标注"
           }
         }
       }
@@ -141,6 +191,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 项修复"
+          }
+        }
+      }
+    },
+    "1 image" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 张图片"
+          }
+        }
+      }
+    },
+    "1 mark" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 处标注"
           }
         }
       }
@@ -275,12 +345,42 @@
         }
       }
     },
+    "Accessibility" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助功能"
+          }
+        }
+      }
+    },
+    "Accessibility is needed to paste into %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴到 %@ 需要辅助功能权限。"
+          }
+        }
+      }
+    },
     "Actions" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "操作"
+          }
+        }
+      }
+    },
+    "Active window in %@ changed. Please review and confirm again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的前台窗口已变化，请确认后再发送。"
           }
         }
       }
@@ -301,6 +401,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已将 %lld 项添加到 %@ 草稿。"
+          }
+        }
+      }
+    },
+    "Adds to the active Tivano chat as a draft." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将作为草稿添加到当前 Tivano 对话。"
           }
         }
       }
@@ -327,6 +437,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部"
+          }
+        }
+      }
+    },
+    "All granted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已全部授权"
           }
         }
       }
@@ -429,6 +549,16 @@
         }
       }
     },
+    "Automatic paste needs Accessibility access." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动粘贴需要辅助功能权限。"
+          }
+        }
+      }
+    },
     "Automatic updates" : {
       "localizations" : {
         "en" : {
@@ -527,6 +657,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消"
+          }
+        }
+      }
+    },
+    "Capture" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截屏"
           }
         }
       }
@@ -655,6 +795,16 @@
         }
       }
     },
+    "Checking active window…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查当前窗口…"
+          }
+        }
+      }
+    },
     "Checking for updates…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -691,6 +841,16 @@
         }
       }
     },
+    "Close" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        }
+      }
+    },
     "Collapsed" : {
       "localizations" : {
         "en" : {
@@ -703,6 +863,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已折叠"
+          }
+        }
+      }
+    },
+    "Confirm & Send" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认发送"
           }
         }
       }
@@ -743,6 +913,16 @@
         }
       }
     },
+    "Conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对话"
+          }
+        }
+      }
+    },
     "Copied" : {
       "localizations" : {
         "en" : {
@@ -769,12 +949,62 @@
         }
       }
     },
+    "Copied draft and opened %@. Press ⌘V to paste." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制草稿并打开 %@，请按 ⌘V 粘贴。"
+          }
+        }
+      }
+    },
+    "Copied draft, but couldn't switch to %@. Open it and press ⌘V." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制草稿，但未能切换到 %@。请打开后按 ⌘V 粘贴。"
+          }
+        }
+      }
+    },
+    "Copied text for #%lld." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制 #%lld 的文本。"
+          }
+        }
+      }
+    },
     "Copy" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "拷贝"
+          }
+        }
+      }
+    },
+    "Copy & Open" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制并打开"
+          }
+        }
+      }
+    },
+    "Copy Text" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制文本"
           }
         }
       }
@@ -791,16 +1021,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制地址"
-          }
-        }
-      }
-    },
-    "Copy as Text" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "复制为文本"
           }
         }
       }
@@ -895,12 +1115,32 @@
         }
       }
     },
+    "Couldn't bring %@ to the front. Switch to it and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将 %@ 置前，请手动切换过去后再试。"
+          }
+        }
+      }
+    },
     "Couldn't clean up old items." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法清理旧条目。"
+          }
+        }
+      }
+    },
+    "Couldn't confirm an active chat input in %@. Draft copied — click the chat box and press ⌘V." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确认 %@ 当前已聚焦对话框，已复制草稿——请点进输入框后按 ⌘V 粘贴。"
           }
         }
       }
@@ -935,6 +1175,16 @@
         }
       }
     },
+    "Couldn't paste into %@ (%@)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法粘贴到 %@（%@）。"
+          }
+        }
+      }
+    },
     "Couldn't prepare the images." : {
       "localizations" : {
         "zh-Hans" : {
@@ -951,6 +1201,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法连接 Tivano（%@）。"
+          }
+        }
+      }
+    },
+    "Couldn't send the paste shortcut to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法向 %@ 发送粘贴快捷键。"
           }
         }
       }
@@ -997,6 +1257,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "数据目录"
+          }
+        }
+      }
+    },
+    "Data folder & cleanup" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数据目录与清理"
           }
         }
       }
@@ -1111,6 +1381,26 @@
         }
       }
     },
+    "Delivery preferences" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投递偏好"
+          }
+        }
+      }
+    },
+    "Delivery target: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投递目标：%@"
+          }
+        }
+      }
+    },
     "Deselect" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1127,6 +1417,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消本组选择"
+          }
+        }
+      }
+    },
+    "Direct" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直连"
           }
         }
       }
@@ -1225,6 +1525,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "草稿语言"
+          }
+        }
+      }
+    },
+    "Drag Markode into System Settings, or click + below the list." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 Markode 拖入“系统设置”，或点击列表下方的 + 号。"
           }
         }
       }
@@ -1425,6 +1735,16 @@
         }
       }
     },
+    "Frontmost Window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前台窗口"
+          }
+        }
+      }
+    },
     "Gatekeeper did not accept the downloaded update." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1451,6 +1771,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全局快捷键"
+          }
+        }
+      }
+    },
+    "Grant" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权"
+          }
+        }
+      }
+    },
+    "Grant Access" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授予权限"
+          }
+        }
+      }
+    },
+    "Grant Accessibility access in System Settings to paste into %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“系统设置”中授予辅助功能权限，以便粘贴到 %@。"
           }
         }
       }
@@ -1521,6 +1871,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "授权后若仍无法截屏，请退出并重新打开 Markode。"
+          }
+        }
+      }
+    },
+    "Input" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入框"
           }
         }
       }
@@ -1791,6 +2151,26 @@
         }
       }
     },
+    "Needed to capture and mark the screen." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于截取并标注屏幕。"
+          }
+        }
+      }
+    },
+    "Needed to paste marked drafts into other agent apps." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于将标注草稿粘贴到其他 Agent 应用。"
+          }
+        }
+      }
+    },
     "Needs Screen Recording permission" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1887,6 +2267,26 @@
         }
       }
     },
+    "No visible window detected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到可见窗口"
+          }
+        }
+      }
+    },
+    "No visible window found in %@. Open a chat window and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在 %@ 中检测到可见窗口，请先打开对话窗口再试。"
+          }
+        }
+      }
+    },
     "Not Granted" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1909,6 +2309,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚未检查"
+          }
+        }
+      }
+    },
+    "Not detected — check active chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未识别，请确认当前对话"
           }
         }
       }
@@ -1943,6 +2353,16 @@
         }
       }
     },
+    "Open %@ in System Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“系统设置”中打开%@"
+          }
+        }
+      }
+    },
     "Open Markode" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1973,12 +2393,42 @@
         }
       }
     },
+    "Open Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开设置"
+          }
+        }
+      }
+    },
     "Open System Settings" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开系统设置"
+          }
+        }
+      }
+    },
+    "Open in System Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“系统设置”中打开"
+          }
+        }
+      }
+    },
+    "Open the app and select a conversation first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先打开该应用并选择对话。"
           }
         }
       }
@@ -2035,12 +2485,62 @@
         }
       }
     },
+    "Other running apps" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他运行中的应用"
+          }
+        }
+      }
+    },
     "Paste" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "粘贴"
+          }
+        }
+      }
+    },
+    "Pasted %lld items and %lld images into %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已将 %lld 项和 %lld 张图片粘贴到 %@。"
+          }
+        }
+      }
+    },
+    "Pasted %lld items into %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已将 %lld 项粘贴到 %@。"
+          }
+        }
+      }
+    },
+    "Pastes into the frontmost chat window as a draft — never auto-sent." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将作为草稿粘贴到前台对话窗口，不会自动发送。"
+          }
+        }
+      }
+    },
+    "Pastes text with image paths into the frontmost terminal — Return won't be pressed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将带图片路径的文本粘贴到前台终端，不会自动按回车。"
           }
         }
       }
@@ -2161,6 +2661,16 @@
         }
       }
     },
+    "Refresh target window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新目标窗口"
+          }
+        }
+      }
+    },
     "Release notes" : {
       "localizations" : {
         "en" : {
@@ -2269,6 +2779,16 @@
         }
       }
     },
+    "Running Agents" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行中的 Agent"
+          }
+        }
+      }
+    },
     "Save" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2295,6 +2815,56 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "屏幕录制"
+          }
+        }
+      }
+    },
+    "Screen Recording and Accessibility are enabled." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕录制与辅助功能均已开启。"
+          }
+        }
+      }
+    },
+    "Screen Recording granted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕录制已授权"
+          }
+        }
+      }
+    },
+    "Screen Recording is enabled. Accessibility is optional for Tivano." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕录制已开启，Tivano 无需辅助功能权限。"
+          }
+        }
+      }
+    },
+    "Screen Recording is required to capture and mark the screen." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要屏幕录制权限才能截取并标注屏幕。"
+          }
+        }
+      }
+    },
+    "Screen Recording permission is required to capture the screen." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要屏幕录制权限才能截屏。"
           }
         }
       }
@@ -2335,6 +2905,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请至少选择一项。"
+          }
+        }
+      }
+    },
+    "Send (%lld)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送 (%lld)"
+          }
+        }
+      }
+    },
+    "Send to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到 %@"
           }
         }
       }
@@ -2497,12 +3087,32 @@
         }
       }
     },
+    "Stopped pasting because %@ lost focus." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已失去前台焦点，已中止粘贴。"
+          }
+        }
+      }
+    },
     "Storage" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "存储"
+          }
+        }
+      }
+    },
+    "Storage maintenance" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存储维护"
           }
         }
       }
@@ -2519,6 +3129,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作室邮箱"
+          }
+        }
+      }
+    },
+    "Switch" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换"
+          }
+        }
+      }
+    },
+    "Switch to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换到 %@"
+          }
+        }
+      }
+    },
+    "System permissions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统权限"
+          }
+        }
+      }
+    },
+    "Terminal" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "终端"
           }
         }
       }
@@ -2789,6 +3439,16 @@
         }
       }
     },
+    "Tivano edition" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tivano 版本"
+          }
+        }
+      }
+    },
     "Tivano is busy. Try again in a moment." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2805,6 +3465,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tivano 未在运行，已复制到剪贴板——请粘贴到对话中。"
+          }
+        }
+      }
+    },
+    "Tivano isn't running. Open Tivano to send this draft." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tivano 未在运行，请先打开 Tivano 再发送此草稿。"
           }
         }
       }
@@ -3201,6 +3871,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查看 %@ 新增内容"
+          }
+        }
+      }
+    },
+    "Visible window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可见窗口"
           }
         }
       }

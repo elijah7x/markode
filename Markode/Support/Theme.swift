@@ -35,48 +35,61 @@ enum Theme {
 
     // MARK: - Surfaces
 
-    static let canvas = adaptive(light: rgba(0xF3F6FA), dark: rgba(0x12161F))
-    static let traySurface = adaptive(light: rgba(0xFFFFFF), dark: rgba(0x1A202C))
-    static let cardSurface = adaptive(light: rgba(0xFFFFFF), dark: rgba(0x181E2A))
-    static let cardHover = adaptive(light: rgba(0xFAFBFD), dark: rgba(0x1E2634))
-    static let wellSurface = adaptive(light: rgba(0xE8EEF5), dark: rgba(0x0D1118))
+    static let canvas = adaptive(light: rgba(0xF7F7F8), dark: rgba(0x141519))
+    static let settingsTrayFill = adaptive(
+        light: rgba(0x131D2B, alpha: 0.036),
+        dark: rgba(0xFFFFFF, alpha: 0.046)
+    )
+    static let traySurface = adaptive(light: rgba(0xFFFFFF), dark: rgba(0x1E2128))
+    static let cardSurface = adaptive(
+        light: rgba(0x131D2B, alpha: 0.034),
+        dark: rgba(0xFFFFFF, alpha: 0.044)
+    )
+    static let cardHover = adaptive(
+        light: rgba(0x131D2B, alpha: 0.056),
+        dark: rgba(0xFFFFFF, alpha: 0.070)
+    )
+    static let wellSurface = adaptive(
+        light: rgba(0x131D2B, alpha: 0.042),
+        dark: rgba(0x000000, alpha: 0.24)
+    )
 
     // MARK: - Controls & Hairlines
 
     static let controlFill = adaptive(
         light: rgba(0x131D2B, alpha: 0.055),
-        dark: rgba(0xE2ECF8, alpha: 0.065)
+        dark: rgba(0xFFFFFF, alpha: 0.068)
     )
     static let controlHover = adaptive(
-        light: rgba(0x131D2B, alpha: 0.095),
-        dark: rgba(0xE2ECF8, alpha: 0.11)
+        light: rgba(0x131D2B, alpha: 0.092),
+        dark: rgba(0xFFFFFF, alpha: 0.11)
     )
     static let controlActive = adaptive(
-        light: rgba(0x131D2B, alpha: 0.14),
-        dark: rgba(0xE2ECF8, alpha: 0.16)
+        light: rgba(0x131D2B, alpha: 0.135),
+        dark: rgba(0xFFFFFF, alpha: 0.155)
     )
     static let hairline = adaptive(
-        light: rgba(0x131D2B, alpha: 0.08),
-        dark: rgba(0xE2ECF8, alpha: 0.085)
+        light: rgba(0x131D2B, alpha: 0.075),
+        dark: rgba(0xFFFFFF, alpha: 0.085)
     )
     static let hairlineStrong = adaptive(
-        light: rgba(0x131D2B, alpha: 0.16),
-        dark: rgba(0xE2ECF8, alpha: 0.16)
+        light: rgba(0x131D2B, alpha: 0.15),
+        dark: rgba(0xFFFFFF, alpha: 0.16)
     )
 
     // MARK: - Ink
 
-    static let inkPrimary = adaptive(light: rgba(0x171C26), dark: rgba(0xEEF3FA))
-    static let inkSecondary = adaptive(light: rgba(0x4A586E), dark: rgba(0x9BA9BE))
-    static let inkTertiary = adaptive(light: rgba(0x6D7C92), dark: rgba(0x6E7D94))
+    static let inkPrimary = adaptive(light: rgba(0x171A20), dark: rgba(0xEFF1F5))
+    static let inkSecondary = adaptive(light: rgba(0x525B6A), dark: rgba(0x9CA3B0))
+    static let inkTertiary = adaptive(light: rgba(0x768091), dark: rgba(0x6E7685))
 
     // MARK: - Accents & Semantic
 
     static let accent = adaptive(light: rgba(0x2F74D8), dark: rgba(0x589FF0))
     static let accentHover = adaptive(light: rgba(0x2563BE), dark: rgba(0x6EADFA))
     static let accentSoft = adaptive(
-        light: rgba(0x2F74D8, alpha: 0.11),
-        dark: rgba(0x589FF0, alpha: 0.16)
+        light: rgba(0x2F74D8, alpha: 0.10),
+        dark: rgba(0x589FF0, alpha: 0.15)
     )
     static let onAccent = adaptive(light: rgba(0xFFFFFF), dark: rgba(0x0B1526))
 
@@ -89,7 +102,8 @@ enum Theme {
 
     static let statusReady = adaptive(light: rgba(0x2F74D8), dark: rgba(0x589FF0))
     static let statusWarning = adaptive(light: rgba(0xB87428), dark: rgba(0xDAA054))
-    static let statusNeutral = adaptive(light: rgba(0x7A889B), dark: rgba(0x7C8B9E))
+    static let statusWarningOnAccent = adaptive(light: rgba(0xF5BE58), dark: rgba(0xF0B243))
+    static let statusNeutral = adaptive(light: rgba(0x7A8494), dark: rgba(0x7C8594))
 
     static let overlayHUD = Color(
         red: 0x17 / 255.0,
@@ -104,8 +118,6 @@ enum Theme {
 
     // MARK: - Layout Constants
 
-    static let trayInset: CGFloat = 8
-    static let sidebarWidth: CGFloat = 248
     static let radiusTray: CGFloat = 16
     static let radiusCard: CGFloat = 16
     static let radiusWell: CGFloat = 10
@@ -295,13 +307,11 @@ struct WindowDragArea: View {
 enum PillControlSize {
     case regular
     case compact
-    case topBar
 
     var height: CGFloat {
         switch self {
         case .regular: 28
         case .compact: 24
-        case .topBar: 32
         }
     }
 
@@ -309,7 +319,13 @@ enum PillControlSize {
         switch self {
         case .regular: 12
         case .compact: 10
-        case .topBar: 13
+        }
+    }
+
+    var fontSize: CGFloat {
+        switch self {
+        case .regular: 12.5
+        case .compact: 12
         }
     }
 }
@@ -341,17 +357,28 @@ struct MarkodePillButtonStyle: ButtonStyle {
 
         @State private var isHovering = false
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         private var activeHover: Bool {
             isHovering && isEnabled
         }
 
+        private var activePress: Bool {
+            configuration.isPressed && isEnabled
+        }
+
         private var backgroundColor: Color {
             switch role {
             case .neutral:
-                activeHover ? Theme.controlHover : Theme.controlFill
+                if activePress {
+                    Theme.controlActive
+                } else if activeHover {
+                    Theme.controlHover
+                } else {
+                    Theme.controlFill
+                }
             case .prominent:
-                activeHover ? Theme.accentHover : Theme.accent
+                (activePress || activeHover) ? Theme.accentHover : Theme.accent
             case .destructiveOnHover:
                 activeHover ? Theme.dangerSoft : Theme.controlFill
             case .dangerConfirm:
@@ -385,22 +412,23 @@ struct MarkodePillButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: size == .compact ? 12 : 12.5, weight: .medium))
+                .font(.system(size: size.fontSize, weight: .medium))
+                .lineLimit(1)
                 .foregroundStyle(foregroundColor)
                 .padding(.horizontal, size.horizontalPadding)
                 .frame(height: size.height)
-                .background(backgroundColor, in: Capsule())
+                .background(backgroundColor, in: Capsule(style: .continuous))
                 .overlay {
                     if let borderColor {
-                        Capsule()
+                        Capsule(style: .continuous)
                             .strokeBorder(borderColor, lineWidth: 0.5)
                     }
                 }
-                .contentShape(Capsule())
-                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .contentShape(Capsule(style: .continuous))
+                .scaleEffect(activePress && !reduceMotion ? 0.97 : 1.0)
                 .opacity(isEnabled ? 1.0 : 0.42)
-                .animation(.easeOut(duration: 0.12), value: isHovering)
-                .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
                 .onHover { hovering in
                     isHovering = hovering
                 }
@@ -545,6 +573,118 @@ struct MarkodeSwitchStyle: ToggleStyle {
     }
 }
 
+// MARK: - Segmented Control
+
+struct MarkodeSegmentedControl<Option: Hashable, Label: View>: View {
+    @Binding var selection: Option
+    let options: [Option]
+    let label: (Option) -> Label
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.isEnabled) private var isEnabled
+    @Namespace private var segmentNamespace
+    @State private var hoveredOption: Option?
+
+    init(
+        selection: Binding<Option>,
+        options: [Option],
+        @ViewBuilder label: @escaping (Option) -> Label
+    ) {
+        self._selection = selection
+        self.options = options
+        self.label = label
+    }
+
+    init(
+        options: [Option],
+        selection: Binding<Option>,
+        @ViewBuilder label: @escaping (Option) -> Label
+    ) {
+        self._selection = selection
+        self.options = options
+        self.label = label
+    }
+
+    private var showsRailBorder: Bool {
+        reduceTransparency || colorSchemeContrast == .increased
+    }
+
+    private var selectionAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.14)
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                segmentButton(for: option)
+            }
+        }
+        .padding(2)
+        .frame(height: 28)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Theme.controlFill)
+        )
+        .overlay {
+            if showsRailBorder {
+                Capsule(style: .continuous)
+                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .animation(selectionAnimation, value: selection)
+    }
+
+    private func segmentButton(for option: Option) -> some View {
+        let isSelected = selection == option
+        let isHovered = hoveredOption == option && isEnabled
+
+        return Button {
+            guard selection != option else { return }
+            if let selectionAnimation {
+                withAnimation(selectionAnimation) {
+                    selection = option
+                }
+            } else {
+                selection = option
+            }
+        } label: {
+            label(option)
+                .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                .foregroundStyle(isSelected || isHovered ? Theme.inkPrimary : Theme.inkSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background {
+                    if isSelected {
+                        Capsule(style: .continuous)
+                            .fill(Theme.traySurface)
+                            .overlay {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                            }
+                            .matchedGeometryEffect(id: "markodeActiveSegment", in: segmentNamespace)
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredOption = option
+            } else if hoveredOption == option {
+                hoveredOption = nil
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: isHovered)
+        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
 // MARK: - Card, Section & Row Layout
 
 struct MarkodeSection<Content: View>: View {
@@ -598,23 +738,32 @@ struct MarkodeSection<Content: View>: View {
 struct MarkodeCard<Content: View>: View {
     let content: Content
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
+    private var showsBorder: Bool {
+        reduceTransparency || colorSchemeContrast == .increased
+    }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+
         VStack(spacing: 0) {
             content
         }
-        .background(
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .fill(Theme.cardSurface)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.5)
-        )
+        .background(shape.fill(Theme.settingsTrayFill))
+        .clipShape(shape)
+        .overlay {
+            if showsBorder {
+                shape
+                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 

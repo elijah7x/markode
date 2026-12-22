@@ -15,7 +15,11 @@ private struct FloatingButtonContentView: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Circle()
-                .fill(interaction.isHovering ? Theme.cardHover : Theme.traySurface)
+                .fill(Theme.traySurface)
+                .overlay(
+                    Circle()
+                        .fill(interaction.isHovering ? Theme.controlFill : Color.clear)
+                )
                 .overlay(
                     Circle()
                         .strokeBorder(Theme.hairlineStrong, lineWidth: 1)

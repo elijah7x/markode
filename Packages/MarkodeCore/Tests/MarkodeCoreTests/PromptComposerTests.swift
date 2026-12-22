@@ -541,4 +541,170 @@ struct PromptComposerTests {
             }
         }
     }
+
+    @Test
+    func composeSingleItemRichFragmentInZhAndEn() {
+        let session = CaptureSession(
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            frontmostApp: AppContext(name: "Finder", bundleID: "com.apple.finder"),
+            frameSize: PixelSize(width: 1440, height: 900),
+            scale: 2.0,
+            windows: []
+        )
+        let window = WindowContext(
+            windowID: 42,
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            title: "Pricing",
+            frame: PixelRect(x: 0, y: 0, width: 1200, height: 800)
+        )
+        let fragment = Fragment(
+            sessionID: session.id,
+            number: 3,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_001),
+            rect: PixelRect(x: 900, y: 50, width: 100, height: 40),
+            note: "  按钮文字太小  ",
+            window: window,
+            region: .topRight,
+            nearbyText: ["Pro", "$29/mo", "Start", "Cancel", "Ignored5th"]
+        )
+
+        let zh = PromptComposer.composeSingleItem(
+            fragment: fragment,
+            session: session,
+            language: .zhHans
+        )
+        #expect(
+            zh == """
+            #3 Safari「Pricing」 · 窗口右上
+            附近文字：Pro｜$29/mo｜Start｜Cancel
+            修改：按钮文字太小
+            """
+        )
+
+        let en = PromptComposer.composeSingleItem(
+            fragment: fragment,
+            session: session,
+            language: .en
+        )
+        #expect(
+            en == """
+            #3 Safari — “Pricing” · top-right of the window
+            Nearby text: Pro | $29/mo | Start | Cancel
+            Change: 按钮文字太小
+            """
+        )
+    }
+
+    @Test
+    func composeSingleItemEmptyNoteAndFallbacksInZhAndEn() {
+        let sessionWithApp = CaptureSession(
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            frontmostApp: AppContext(name: "Finder", bundleID: "com.apple.finder"),
+            frameSize: PixelSize(width: 1440, height: 900),
+            scale: 2.0,
+            windows: []
+        )
+        let sessionWithoutApp = CaptureSession(
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            frontmostApp: nil,
+            frameSize: PixelSize(width: 1440, height: 900),
+            scale: 2.0,
+            windows: []
+        )
+
+        let screenRegionFragment = Fragment(
+            sessionID: sessionWithApp.id,
+            number: 2,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_002),
+            rect: PixelRect(x: 100, y: 400, width: 80, height: 40),
+            note: "   \n ",
+            window: nil,
+            region: .left,
+            nearbyText: []
+        )
+
+        let zhFrontmost = PromptComposer.composeSingleItem(
+            fragment: screenRegionFragment,
+            session: sessionWithApp,
+            language: .zhHans
+        )
+        #expect(
+            zhFrontmost == """
+            #2 Finder · 屏幕左侧
+            修改：（未填写备注）
+            """
+        )
+
+        let enFrontmost = PromptComposer.composeSingleItem(
+            fragment: screenRegionFragment,
+            session: sessionWithApp,
+            language: .en
+        )
+        #expect(
+            enFrontmost == """
+            #2 Finder · left side of the screen
+            Change: (no note)
+            """
+        )
+
+        let bareFragment = Fragment(
+            sessionID: sessionWithoutApp.id,
+            number: 1,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_003),
+            rect: PixelRect(x: 10, y: 10, width: 20, height: 20),
+            note: "",
+            window: nil,
+            region: nil,
+            nearbyText: []
+        )
+
+        let zhUnknownFromSession = PromptComposer.composeSingleItem(
+            fragment: bareFragment,
+            session: sessionWithoutApp,
+            language: .zhHans
+        )
+        #expect(
+            zhUnknownFromSession == """
+            #1 未知应用
+            修改：（未填写备注）
+            """
+        )
+
+        let enUnknownFromSession = PromptComposer.composeSingleItem(
+            fragment: bareFragment,
+            session: sessionWithoutApp,
+            language: .en
+        )
+        #expect(
+            enUnknownFromSession == """
+            #1 Unknown app
+            Change: (no note)
+            """
+        )
+
+        let zhUnknownNilSession = PromptComposer.composeSingleItem(
+            fragment: bareFragment,
+            session: nil,
+            language: .zhHans
+        )
+        #expect(
+            zhUnknownNilSession == """
+            #1 未知应用
+            修改：（未填写备注）
+            """
+        )
+
+        let enUnknownNilSession = PromptComposer.composeSingleItem(
+            fragment: bareFragment,
+            session: nil,
+            language: .en
+        )
+        #expect(
+            enUnknownNilSession == """
+            #1 Unknown app
+            Change: (no note)
+            """
+        )
+    }
 }
