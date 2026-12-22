@@ -1,6 +1,6 @@
 # 0005. Versioning Policy and Release Guards
 
-- **Status**: Partially Superseded (generic versioning, channel, feed, and release-guard rules are superseded by [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md); Markode-specific bump criteria remain active)
+- **Status**: Partially Superseded (generic versioning, channel, feed, and release-guard rules are superseded by [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md); the bump criteria are superseded by section 2.5 there, and the Markode-specific release guards remain active)
 - **Date**: 2026-12-07
 
 > **Note**: Generic SemVer, build monotonicity, cumulative channel, symmetric GitHub `prerelease` enforcement, bilingual changelog validation, and `flat-v1` `updates.json` rules are now governed by [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md). Markode configures the shared CLI (`Packages/AppUpdateKit/CLI/update_kit.py`) through `update-kit.json`, and `scripts/bump_version.py`, `scripts/build_changelog.py`, and `scripts/make_update_feed.py` are thin wrappers around it. Markode-specific major/minor/patch/prerelease bump criteria and release packaging conventions below remain authoritative for this repository.
@@ -22,16 +22,13 @@
    - `MARKETING_VERSION` (expanded into `CFBundleShortVersionString`) in `project.yml` must use a strict 3-part SemVer core `X.Y.Z`, where `X`, `Y`, and `Z` are non-negative integers without leading zeros (for example `0.1.0` or `1.0.0`; two-part versions, four-part versions, and leading zeros are rejected).
    - `MARKODE_RELEASE_VERSION` stays `$(MARKETING_VERSION)` in `project.yml` and is never overwritten with a transient prerelease suffix in source control. Prerelease builds override it at release time via `--release-version <ver>` or the `MARKODE_RELEASE_VERSION` environment variable.
 
-2. **Concrete Markode version bump criteria and prerelease usage**:
-   - **Major (`X.0.0`)**: Cut `1.0.0` when Markode's screen-marking, local staging tray, and Tivano draft delivery workflow reaches long-term stability. After `1.0.0`, reserve major bumps for breaking storage or bundle schema changes (`PoolSnapshot`, `markode.bundle/*`), breaking Tivano Local Control wire shifts, or cross-generation UI overhauls.
-   - **Minor (`+0.1.0`)**: Use for new user-visible capabilities (new capture or annotation tools, delivery targets or channels, Settings sections, update channels, major tray or overlay UX reworks) or removal/replacement of existing user-visible features.
-   - **Patch (`+0.0.1`)**: Use for bug fixes, capture/OCR/memory/performance improvements, and localized copy or visual refinements that do not add core capabilities or restructure navigation.
+2. **Version stepping and prerelease usage**:
+   - Superseded 2026-12-22: the Major/Minor/Patch criteria are now the same for every Hushwood product and live in [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md) section 2.5. In short, every merge of code into `main` steps the patch number, the maintainer decides minor and major steps, and a release never raises only the build.
    - **Prereleases (`X.Y.Z-beta.N` and `X.Y.Z-preview.N`, `N >= 1` without leading zeros)**: Use before promoting to Stable `X.Y.Z` when changes touch the `ScreenCaptureKit` capture pipeline, pool/bundle storage schema, Tivano Local Control wire integration, or the in-app updater. Graduation is strictly forward-only (`X.Y.Z-beta.N < X.Y.Z-preview.N < X.Y.Z`); prereleases publish exclusively via GitHub Releases with `--prerelease` and never generate `updates.json`.
 
-3. **Every packaged build advances the version; monotonic build numbers (`CURRENT_PROJECT_VERSION`)**:
-   - Every packaged build (local or release) moves `MARKETING_VERSION` according to the bump criteria in item 2 (`minor` for features or removals and `patch` for fixes).
+3. **Monotonic build numbers (`CURRENT_PROJECT_VERSION`)**:
    - `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) must be a positive integer without leading zeros (`[1-9][0-9]*`) that increments by `+1` on every bump via `scripts/bump_version.py`.
-   - **Build-only exception**: Raising only `CURRENT_PROJECT_VERSION` (`python3 scripts/bump_version.py build`) without moving the version is allowed **solely** to rebuild the same unreleased version after a failed packaging or notarization attempt.
+   - **Build-only exception**: Raising only `CURRENT_PROJECT_VERSION` (`python3 scripts/bump_version.py build`) without moving the version is allowed only to repackage the same unreleased version with unchanged code after packaging or notarization failed, or for the next prerelease of the same target version (`build --prerelease`). The tool rejects it otherwise.
    - **Cross-branch convergence**: When prerelease builds advance `CURRENT_PROJECT_VERSION` on a branch, `main` must advance past the highest prerelease build number before cutting Stable so strict `(version, build)` monotonicity holds across channels and Git tags.
 
 4. **Git tag conventions and artifact naming**:

@@ -395,17 +395,11 @@ class BumpVersionTests(unittest.TestCase):
         self.assertNotEqual(stale_build.returncode, 0)
         self.assertIn("v0.3.0-beta.1", stale_build.stderr)
 
-        # build-only bump ignores stable version check, still enforces build > 12.
-        stale_build_only = self.run_bump(root, "build")
-        self.assertNotEqual(stale_build_only.returncode, 0)
-        self.assertIn("v0.3.0-beta.1", stale_build_only.stderr)
-
-        ok_build_only = self.run_bump(root, "build", "--build", "13", "--dry-run")
-        self.assertEqual(ok_build_only.returncode, 0, ok_build_only.stderr)
-        self.assertEqual(
-            ok_build_only.stdout.strip(),
-            "[dry-run] Markode: 0.1.9 (11) -> 0.1.9 (13)",
-        )
+        # build-only bump cannot ship an already released version again.
+        for extra in ([], ["--build", "13"]):
+            build_only = self.run_bump(root, "build", *extra)
+            self.assertNotEqual(build_only.returncode, 0)
+            self.assertIn("v0.2.0", build_only.stderr)
 
         # explicit 0.3.0 --build 13 exceeds both v0.2.0 and build 12, ignoring legacy tags.
         ok = self.run_bump(root, "0.3.0", "--build", "13")
