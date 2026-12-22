@@ -69,7 +69,7 @@ public enum BundleExporter {
         let fm = FileManager.default
         let bundlesRoot = store.bundlesDirectory
         do {
-            try fm.createDirectory(at: bundlesRoot, withIntermediateDirectories: true)
+            try StoreFileIO.ensureDirectory(at: bundlesRoot, fileManager: fm)
         } catch {
             throw BundleExporterError.io(String(describing: error))
         }
@@ -89,22 +89,22 @@ public enum BundleExporter {
         do {
             var sessionIndexByID: [UUID: Int] = [:]
             var sessionByID: [UUID: CaptureSession] = [:]
-            var frameImagesBySessionID: [UUID: CGImage] = [:]
+            var rawCropByNumber: [Int: String] = [:]
 
             for (idx, session) in plan.sessions.enumerated() {
                 let k = idx + 1
                 sessionIndexByID[session.id] = k
                 sessionByID[session.id] = session
 
-                let frameURL = store.frameURL(for: session.id)
-                guard let frameImage = ImageRendering.loadImage(at: frameURL) else {
-                    throw BundleExporterError.missingFrame(session.id)
-                }
-                frameImagesBySessionID[session.id] = frameImage
+                // Handle one session frame at a time so full frames are released before the next.
+                try autoreleasepool {
+                    let frameURL = store.frameURL(for: session.id)
+                    guard let frameImage = ImageRendering.loadImage(at: frameURL) else {
+                        throw BundleExporterError.missingFrame(session.id)
+                    }
 
-                let marks = plan.items
-                    .filter { $0.fragment.sessionID == session.id }
-                    .map {
+                    let sessionItems = plan.items.filter { $0.fragment.sessionID == session.id }
+                    let marks = sessionItems.map {
                         OverviewMark(
                             number: $0.number,
                             rect: $0.fragment.rect,
@@ -112,92 +112,120 @@ public enum BundleExporter {
                         )
                     }
 
-                let overviewKey = "overview-\(k)"
-                guard let annotated = ImageRendering.annotatedOverview(frameImage, marks: marks),
-                      let png = ImageRendering.pngData(annotated)
-                else {
-                    throw BundleExporterError.renderFailed(overviewKey)
-                }
+                    let overviewKey = "overview-\(k)"
+                    guard let annotated = ImageRendering.annotatedOverview(frameImage, marks: marks),
+                          let png = ImageRendering.pngData(annotated)
+                    else {
+                        throw BundleExporterError.renderFailed(overviewKey)
+                    }
 
-                let overviewURL = bundleDirectory.appendingPathComponent(
-                    "\(overviewKey).png",
-                    isDirectory: false
-                )
-                try png.write(to: overviewURL, options: .atomic)
+                    let overviewURL = bundleDirectory.appendingPathComponent(
+                        "\(overviewKey).png",
+                        isDirectory: false
+                    )
+                    try StoreFileIO.writeFileAtomically(
+                        png,
+                        to: overviewURL,
+                        ensureParentDirectory: false,
+                        fileManager: fm
+                    )
+
+                    let padding = Int((12.0 * session.scale).rounded())
+                    for item in sessionItems {
+                        guard let annotations = item.fragment.annotations, !annotations.isEmpty else {
+                            continue
+                        }
+                        try autoreleasepool {
+                            let rawKey = "crop-\(item.number).raw"
+                            let rawFileName = "\(rawKey).png"
+                            guard let rawImage = ImageRendering.crop(
+                                frameImage,
+                                to: item.fragment.rect,
+                                padding: padding
+                            ),
+                                let rawPNG = ImageRendering.pngData(rawImage)
+                            else {
+                                throw BundleExporterError.renderFailed(rawKey)
+                            }
+                            let rawURL = bundleDirectory.appendingPathComponent(
+                                rawFileName,
+                                isDirectory: false
+                            )
+                            try StoreFileIO.writeFileAtomically(
+                                rawPNG,
+                                to: rawURL,
+                                ensureParentDirectory: false,
+                                fileManager: fm
+                            )
+                            rawCropByNumber[item.number] = rawFileName
+                        }
+                    }
+                }
             }
 
             var itemByNumber: [Int: DeliveryItem] = [:]
-            var rawCropByNumber: [Int: String] = [:]
             for item in plan.items {
-                if itemByNumber[item.number] == nil {
-                    itemByNumber[item.number] = item
-                }
-                let sourceURL = store.cropURL(for: item.fragment.id)
-                guard fm.fileExists(atPath: sourceURL.path) else {
-                    throw BundleExporterError.missingCrop(item.fragment.id)
-                }
-                let destinationURL = bundleDirectory.appendingPathComponent(
-                    "crop-\(item.number).png",
-                    isDirectory: false
-                )
-                try fm.copyItem(at: sourceURL, to: destinationURL)
-
-                if let annotations = item.fragment.annotations, !annotations.isEmpty {
-                    guard let frameImage = frameImagesBySessionID[item.fragment.sessionID] else {
-                        throw BundleExporterError.missingFrame(item.fragment.sessionID)
+                try autoreleasepool {
+                    if itemByNumber[item.number] == nil {
+                        itemByNumber[item.number] = item
                     }
-                    let session = sessionByID[item.fragment.sessionID]
-                    let padding = Int((12.0 * (session?.scale ?? 1.0)).rounded())
-                    let rawKey = "crop-\(item.number).raw"
-                    let rawFileName = "\(rawKey).png"
-                    guard let rawImage = ImageRendering.crop(
-                        frameImage,
-                        to: item.fragment.rect,
-                        padding: padding
-                    ),
-                        let rawPNG = ImageRendering.pngData(rawImage)
-                    else {
-                        throw BundleExporterError.renderFailed(rawKey)
+                    let sourceURL = store.cropURL(for: item.fragment.id)
+                    guard fm.fileExists(atPath: sourceURL.path) else {
+                        throw BundleExporterError.missingCrop(item.fragment.id)
                     }
-                    let rawURL = bundleDirectory.appendingPathComponent(
-                        rawFileName,
+                    let destinationURL = bundleDirectory.appendingPathComponent(
+                        "crop-\(item.number).png",
                         isDirectory: false
                     )
-                    try rawPNG.write(to: rawURL, options: .atomic)
-                    rawCropByNumber[item.number] = rawFileName
+                    try fm.copyItem(at: sourceURL, to: destinationURL)
+                    try StoreFileIO.setFilePermissions(at: destinationURL, fileManager: fm)
+
+                    if let annotations = item.fragment.annotations,
+                       !annotations.isEmpty,
+                       rawCropByNumber[item.number] == nil
+                    {
+                        throw BundleExporterError.missingFrame(item.fragment.sessionID)
+                    }
                 }
             }
 
             var sheetByNumber: [Int: String] = [:]
             for image in plan.images where image.kind == .sheet {
-                let sheetKey = image.fileName.hasSuffix(".png")
-                    ? String(image.fileName.dropLast(4))
-                    : image.fileName
-                var cells: [(number: Int, image: CGImage)] = []
-                cells.reserveCapacity(image.numbers.count)
-                for number in image.numbers {
-                    guard let item = itemByNumber[number] else {
+                try autoreleasepool {
+                    let sheetKey = image.fileName.hasSuffix(".png")
+                        ? String(image.fileName.dropLast(4))
+                        : image.fileName
+                    var cells: [(number: Int, image: CGImage)] = []
+                    cells.reserveCapacity(image.numbers.count)
+                    for number in image.numbers {
+                        guard let item = itemByNumber[number] else {
+                            throw BundleExporterError.renderFailed(sheetKey)
+                        }
+                        let cropURL = store.cropURL(for: item.fragment.id)
+                        guard let cropImage = ImageRendering.loadImage(at: cropURL) else {
+                            throw BundleExporterError.missingCrop(item.fragment.id)
+                        }
+                        cells.append((number: number, image: cropImage))
+                        if sheetByNumber[number] == nil {
+                            sheetByNumber[number] = image.fileName
+                        }
+                    }
+                    guard let sheetImage = ImageRendering.contactSheet(cells),
+                          let png = ImageRendering.pngData(sheetImage)
+                    else {
                         throw BundleExporterError.renderFailed(sheetKey)
                     }
-                    let cropURL = store.cropURL(for: item.fragment.id)
-                    guard let cropImage = ImageRendering.loadImage(at: cropURL) else {
-                        throw BundleExporterError.missingCrop(item.fragment.id)
-                    }
-                    cells.append((number: number, image: cropImage))
-                    if sheetByNumber[number] == nil {
-                        sheetByNumber[number] = image.fileName
-                    }
+                    let sheetURL = bundleDirectory.appendingPathComponent(
+                        image.fileName,
+                        isDirectory: false
+                    )
+                    try StoreFileIO.writeFileAtomically(
+                        png,
+                        to: sheetURL,
+                        ensureParentDirectory: false,
+                        fileManager: fm
+                    )
                 }
-                guard let sheetImage = ImageRendering.contactSheet(cells),
-                      let png = ImageRendering.pngData(sheetImage)
-                else {
-                    throw BundleExporterError.renderFailed(sheetKey)
-                }
-                let sheetURL = bundleDirectory.appendingPathComponent(
-                    image.fileName,
-                    isDirectory: false
-                )
-                try png.write(to: sheetURL, options: .atomic)
             }
 
             let detailsText = PromptComposer.compose(
@@ -209,7 +237,12 @@ public enum BundleExporter {
                 "annotations.md",
                 isDirectory: false
             )
-            try Data(detailsText.utf8).write(to: detailsURL, options: .atomic)
+            try StoreFileIO.writeFileAtomically(
+                Data(detailsText.utf8),
+                to: detailsURL,
+                ensureParentDirectory: false,
+                fileManager: fm
+            )
 
             let promptText = PromptComposer.composeDraft(
                 plan: plan,
@@ -217,7 +250,12 @@ public enum BundleExporter {
                 language: language
             )
             let promptURL = bundleDirectory.appendingPathComponent("prompt.md", isDirectory: false)
-            try Data(promptText.utf8).write(to: promptURL, options: .atomic)
+            try StoreFileIO.writeFileAtomically(
+                Data(promptText.utf8),
+                to: promptURL,
+                ensureParentDirectory: false,
+                fileManager: fm
+            )
 
             let manifestItems: [BundleManifestItem] = plan.items.map { item in
                 let fragment = item.fragment
@@ -284,7 +322,12 @@ public enum BundleExporter {
                 "manifest.json",
                 isDirectory: false
             )
-            try manifestData.write(to: manifestURL, options: .atomic)
+            try StoreFileIO.writeFileAtomically(
+                manifestData,
+                to: manifestURL,
+                ensureParentDirectory: false,
+                fileManager: fm
+            )
 
             let attachmentURLs = plan.attachedImages.map {
                 bundleDirectory.appendingPathComponent($0.fileName, isDirectory: false)
@@ -324,7 +367,12 @@ public enum BundleExporter {
             do {
                 try fileManager.createDirectory(
                     at: candidate,
-                    withIntermediateDirectories: false
+                    withIntermediateDirectories: false,
+                    attributes: [.posixPermissions: StoreFileIO.directoryPermissions]
+                )
+                try fileManager.setAttributes(
+                    [.posixPermissions: StoreFileIO.directoryPermissions],
+                    ofItemAtPath: candidate.path
                 )
                 return candidate
             } catch let error as CocoaError where error.code == .fileWriteFileExists {

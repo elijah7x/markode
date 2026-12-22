@@ -13,6 +13,13 @@ nonisolated struct InspectedTargetContext: Equatable, Sendable {
     var hasInputFocus: Bool
     var inspectedWithAccessibility: Bool
     var resolvedAppName: String
+
+    /// Whether this inspection still shows the window and conversation the user confirmed.
+    func showsSameTarget(as confirmed: InspectedTargetContext) -> Bool {
+        isRunning
+            && windowTitle == confirmed.windowTitle
+            && (confirmed.conversationTitle == nil || conversationTitle == confirmed.conversationTitle)
+    }
 }
 
 nonisolated struct DiscoveredTarget: Identifiable, Hashable, Sendable {
@@ -51,7 +58,6 @@ enum TargetInspector {
         "AXTextArea",
         "AXTextField",
         "AXComboBox",
-        "AXWebArea",
     ]
 
     private nonisolated static let genericLabels: Set<String> = [
@@ -155,11 +161,9 @@ enum TargetInspector {
             guard seenBundleIDs.insert(lowered).inserted else { continue }
 
             let displayName = nonEmptyTrimmed(app.localizedName) ?? bundleID
-            let pasteMode = AgentCatalog.defaultPasteMode(forBundleID: bundleID)
             let deliveryTarget = DeliveryTarget.application(
                 bundleID: bundleID,
-                displayName: displayName,
-                pasteMode: pasteMode
+                displayName: displayName
             )
             let windowTitle = windowTitlesByPID[app.processIdentifier]
 
@@ -270,6 +274,14 @@ enum TargetInspector {
         }
     }
 
+    /// Makes the target's window content readable before inspecting it. Tivano has its own channel.
+    static func prepare(_ target: DeliveryTarget) async {
+        guard case .application(let bundleID, _) = target, let app = runningApplication(for: bundleID) else {
+            return
+        }
+        await AccessibilityTree.prepare(app)
+    }
+
     private static func resolveRunningTarget(
         target: DeliveryTarget,
         tivanoEdition: TivanoEdition?
@@ -294,7 +306,7 @@ enum TargetInspector {
             }
             return nil
 
-        case .application(let bundleID, let displayName, _):
+        case .application(let bundleID, let displayName):
             guard let app = runningApplication(for: bundleID) else {
                 return nil
             }
@@ -383,6 +395,20 @@ enum TargetInspector {
 
     // MARK: - Accessibility Inspection (Off-Main)
 
+    nonisolated static func isEditableInput(_ element: AXUIElement) -> Bool {
+        guard let role = axString(element, attribute: kAXRoleAttribute),
+              inputRoles.contains(role),
+              axString(element, attribute: kAXSubroleAttribute) != "AXSearchField",
+              axBool(element, attribute: kAXEnabledAttribute) != false,
+              axBool(element, attribute: "AXEditable") != false else { return false }
+        for key in [kAXDescriptionAttribute, kAXTitleAttribute, kAXPlaceholderValueAttribute] {
+            guard let label = axString(element, attribute: key)?.lowercased() else { continue }
+            if label.contains("terminal") || label.contains("终端")
+                || label == "search" || label == "搜索" { return false }
+        }
+        return true
+    }
+
     private nonisolated static func inspectAX(for pid: pid_t, appName: String) -> AXInspectionResult {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.25)
@@ -397,11 +423,7 @@ enum TargetInspector {
         let focusedElement = axElement(appElement, attribute: kAXFocusedUIElementAttribute)
             ?? windowElement.flatMap { axElement($0, attribute: kAXFocusedUIElementAttribute) }
 
-        if let focusedElement,
-           let role = axString(focusedElement, attribute: kAXRoleAttribute),
-           inputRoles.contains(role),
-           axString(focusedElement, attribute: kAXSubroleAttribute) != "AXSearchField"
-        {
+        if let focusedElement, isEditableInput(focusedElement) {
             hasInputFocus = true
             rawInputHint = axString(focusedElement, attribute: kAXPlaceholderValueAttribute)
                 ?? axString(focusedElement, attribute: kAXDescriptionAttribute)
@@ -443,7 +465,7 @@ enum TargetInspector {
         appName: String
     ) -> String? {
         let maxVisited = 90
-        let deadline = ContinuousClock.now + .milliseconds(45)
+        let deadline = ContinuousClock.now + .milliseconds(150)
         let appNameLowered = appName.lowercased()
         let windowFrame = axFrame(windowElement)
 

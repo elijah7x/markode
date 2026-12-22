@@ -87,12 +87,12 @@ struct PromptComposerTests {
         let zh = PromptComposer.compose(plan: plan, bundleDirectory: bundleDir, language: .zhHans)
         #expect(zh.contains("请按下面 3 处界面标注修改。编号对应截图里的蓝框编号。"))
         #expect(zh.contains("#1 Safari「Pricing」 · 窗口右上"))
-        #expect(zh.contains("附近文字：Pro｜$29/mo｜Start｜Cancel"))
+        #expect(zh.contains("框内文字：Pro｜$29/mo｜Start｜Cancel"))
         #expect(!zh.contains("Ignored5th"))
         #expect(zh.contains("修改：按钮文字太小"))
         #expect(zh.contains("#2 Finder · 屏幕左侧"))
         #expect(zh.contains("修改：（未填写备注）"))
-        #expect(zh.contains("#3 Finder\n附近文字：Footer\n修改：Align baseline"))
+        #expect(zh.contains("#3 Finder\n框内文字：Footer\n修改：Align baseline"))
         #expect(zh.contains("附图（按顺序）：\n1. 定位图：#1–#3 在屏幕上的位置\n2. #1 局部原图"))
         #expect(zh.contains("未附上的图片（需要时直接读取）：\n- #3 局部原图：`/tmp/markode-bundle-test/crop-3.png`"))
         #expect(zh.hasSuffix("完整标注包：`/tmp/markode-bundle-test/manifest.json`"))
@@ -100,7 +100,7 @@ struct PromptComposerTests {
         let en = PromptComposer.compose(plan: plan, bundleDirectory: bundleDir, language: .en)
         #expect(en.contains("Please make these 3 UI changes. Numbers match the numbered blue boxes in the screenshots."))
         #expect(en.contains("#1 Safari — “Pricing” · top-right of the window"))
-        #expect(en.contains("Nearby text: Pro | $29/mo | Start | Cancel"))
+        #expect(en.contains("Text in the marked area: Pro | $29/mo | Start | Cancel"))
         #expect(en.contains("Change: 按钮文字太小"))
         #expect(en.contains("#2 Finder · left side of the screen"))
         #expect(en.contains("Change: (no note)"))
@@ -337,8 +337,8 @@ struct PromptComposerTests {
             zhSingleAttached == """
             请按下面 1 处界面标注修改，编号对应截图中的蓝框：
             #1 按钮文字
-               太小\t了
-            附图 1 张；每张图的内容、窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+               太小 了
+            附图 1 张；每张图的内容、窗口与位置、框内文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -351,8 +351,8 @@ struct PromptComposerTests {
             enSingleAttached == """
             Please make this UI change. The number matches the blue box in the screenshots:
             #1 按钮文字
-               太小\t了
-            1 image attached. What it shows, windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+               太小 了
+            1 image attached. What it shows, windows, positions, text in the marked area and all image paths: `/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -365,8 +365,8 @@ struct PromptComposerTests {
             zhSingleZero == """
             请按下面 1 处界面标注修改，编号对应截图中的蓝框：
             #1 按钮文字
-               太小\t了
-            截图未附上；窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+               太小 了
+            截图未附上；窗口与位置、框内文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -379,8 +379,8 @@ struct PromptComposerTests {
             enSingleZero == """
             Please make this UI change. The number matches the blue box in the screenshots:
             #1 按钮文字
-               太小\t了
-            Screenshots aren't attached. Windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+               太小 了
+            Screenshots aren't attached. Windows, positions, text in the marked area and all image paths: `/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -431,11 +431,11 @@ struct PromptComposerTests {
             zhThreeAttached == """
             请按下面 3 处界面标注修改，编号对应截图中的蓝框：
             #1 按钮文字
-               太小\t了
+               太小 了
             #2 （未填写备注，见截图）
             #3 Align
                baseline
-            附图 2 张；每张图的内容、窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+            附图 2 张；每张图的内容、窗口与位置、框内文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -448,11 +448,11 @@ struct PromptComposerTests {
             enThreeAttached == """
             Please make these 3 UI changes. Numbers match the blue boxes in the screenshots:
             #1 按钮文字
-               太小\t了
+               太小 了
             #2 (no note; see the screenshot)
             #3 Align
                baseline
-            2 images attached. What each shows, windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+            2 images attached. What each shows, windows, positions, text in the marked area and all image paths: `/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -465,11 +465,11 @@ struct PromptComposerTests {
             zhThreeZero == """
             请按下面 3 处界面标注修改，编号对应截图中的蓝框：
             #1 按钮文字
-               太小\t了
+               太小 了
             #2 （未填写备注，见截图）
             #3 Align
                baseline
-            截图未附上；窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+            截图未附上；窗口与位置、框内文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -482,11 +482,11 @@ struct PromptComposerTests {
             enThreeZero == """
             Please make these 3 UI changes. Numbers match the blue boxes in the screenshots:
             #1 按钮文字
-               太小\t了
+               太小 了
             #2 (no note; see the screenshot)
             #3 Align
                baseline
-            Screenshots aren't attached. Windows, positions, nearby text and all image paths: `/tmp/markode-bundle-test/annotations.md`
+            Screenshots aren't attached. Windows, positions, text in the marked area and all image paths: `/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -521,7 +521,7 @@ struct PromptComposerTests {
                  if ok {
                    run()
                  }
-            截图未附上；窗口与位置、附近文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
+            截图未附上；窗口与位置、框内文字和全部图片路径见：`/tmp/markode-bundle-test/annotations.md`
             """
         )
 
@@ -540,6 +540,21 @@ struct PromptComposerTests {
                 #expect(!draft.contains(ocrToken))
             }
         }
+    }
+
+    @Test
+    func replacesControlsAndKeepsLineBreaks() {
+        let rect = PixelRect(x: 0, y: 0, width: 20, height: 20)
+        let fragment = Fragment(
+            sessionID: UUID(), number: 1, createdAt: Date(), rect: rect,
+            note: "one\u{1B}two\nthree",
+            window: WindowContext(windowID: 1, appName: "App", bundleID: "app", title: "A\u{0}B", frame: rect),
+            region: nil, nearbyText: ["left\u{7F}right"]
+        )
+        let text = PromptComposer.composeSingleItem(fragment: fragment, session: nil, language: .en)
+        #expect(text.contains("A B"))
+        #expect(text.contains("left right"))
+        #expect(text.contains("one two\nthree"))
     }
 
     @Test
@@ -577,7 +592,7 @@ struct PromptComposerTests {
         #expect(
             zh == """
             #3 Safari「Pricing」 · 窗口右上
-            附近文字：Pro｜$29/mo｜Start｜Cancel
+            框内文字：Pro｜$29/mo｜Start｜Cancel
             修改：按钮文字太小
             """
         )
@@ -590,7 +605,7 @@ struct PromptComposerTests {
         #expect(
             en == """
             #3 Safari — “Pricing” · top-right of the window
-            Nearby text: Pro | $29/mo | Start | Cancel
+            Text in the marked area: Pro | $29/mo | Start | Cancel
             Change: 按钮文字太小
             """
         )

@@ -19,11 +19,14 @@ import json
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
 DEFAULT_REPO = "elijah7x/markode"
 DEFAULT_BRANCH = "gh-pages"
+DEFAULT_HTTP_TIMEOUT = 20.0
 
 SEMVER_CORE_RE = re.compile(
     r"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z"
@@ -33,6 +36,7 @@ MIN_SYSTEM_VERSION_RE = re.compile(
 )
 POSITIVE_INT_RE = re.compile(r"\A[1-9][0-9]*\Z")
 SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+CONTENT_RANGE_RE = re.compile(r"\Abytes\s+\d+-\d+/(\d+)\Z", re.IGNORECASE)
 ALLOWED_DOWNLOAD_HOSTS = frozenset(
     {
         "elijah.ac.cn",
@@ -79,7 +83,15 @@ def parse_args(argv):
         action="store_true",
         help="Validate feed/DMG consistency and downgrade rules without writing to GitHub.",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Skip live download URL, GitHub Release asset, and gh-pages checks (requires --dry-run; for offline tests).",
+    )
+    args = parser.parse_args(argv)
+    if args.offline and not args.dry_run:
+        parser.error("--offline requires --dry-run")
+    return args
 
 
 def parse_version_key(version_str, build_str):
@@ -239,6 +251,176 @@ def gh_api(repo, endpoint, payload=None, method=None, optional=False):
     return data
 
 
+def verify_github_release_asset(repo, feed):
+    """Verify the GitHub Release for v<version> has the matching DMG asset digest and size."""
+    version = feed["version"]
+    build = feed["build"]
+    expected_name = f"Markode-{version}-{build}.dmg"
+    expected_size = feed["size"]
+    expected_sha256 = feed["sha256"]
+    tag = f"v{version}"
+
+    release = gh_api(repo, f"releases/tags/{tag}", optional=True)
+    if release is None:
+        raise RuntimeError(
+            f"GitHub release {tag} not found in {repo}; publish the GitHub Release before updating the feed"
+        )
+    if not isinstance(release, dict):
+        raise RuntimeError(f"Unexpected GitHub release payload for {tag} in {repo}")
+    if release.get("draft"):
+        raise ValueError(
+            f"GitHub release {tag} in {repo} is still a draft; publish it before updating updates.json"
+        )
+    if release.get("prerelease"):
+        raise ValueError(
+            f"GitHub release {tag} in {repo} is marked as a prerelease; refusing to publish it to Stable updates.json"
+        )
+
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        raise RuntimeError(f"GitHub release {tag} in {repo} has no asset list")
+
+    matching = [
+        asset
+        for asset in assets
+        if isinstance(asset, dict) and asset.get("name") == expected_name
+    ]
+    if not matching:
+        available = sorted(
+            str(a.get("name")) for a in assets if isinstance(a, dict) and a.get("name")
+        )
+        available_str = ", ".join(available) if available else "(none)"
+        raise ValueError(
+            f"GitHub release {tag} in {repo} has no asset named '{expected_name}' (found: {available_str})"
+        )
+    asset = matching[0]
+
+    state = asset.get("state")
+    if state is not None and state != "uploaded":
+        raise ValueError(
+            f"GitHub asset '{expected_name}' on {tag} is in state {state!r}, expected 'uploaded'"
+        )
+
+    asset_size = asset.get("size")
+    if type(asset_size) is not int or asset_size != expected_size:
+        raise ValueError(
+            f"GitHub asset '{expected_name}' size ({asset_size!r}) does not match updates.json size ({expected_size})"
+        )
+
+    raw_digest = asset.get("digest")
+    if not isinstance(raw_digest, str) or not raw_digest.lower().startswith("sha256:"):
+        raise ValueError(
+            f"GitHub asset '{expected_name}' on {tag} is missing a valid sha256 digest ({raw_digest!r}); refusing to publish"
+        )
+    asset_sha256 = raw_digest.split(":", 1)[1].strip().lower()
+    if not SHA256_HEX_RE.fullmatch(asset_sha256):
+        raise ValueError(
+            f"GitHub asset '{expected_name}' on {tag} has malformed sha256 digest ({raw_digest!r})"
+        )
+    if asset_sha256 != expected_sha256:
+        raise ValueError(
+            f"GitHub asset '{expected_name}' SHA-256 ({asset_sha256}) does not match updates.json sha256 ({expected_sha256})"
+        )
+
+    browser_url = asset.get("browser_download_url")
+    parsed_feed_url = urlparse(feed["download_url"])
+    if (
+        isinstance(browser_url, str)
+        and browser_url
+        and (parsed_feed_url.hostname or "").lower() == "github.com"
+        and browser_url != feed["download_url"]
+    ):
+        raise ValueError(
+            f"GitHub asset download URL ({browser_url}) does not match updates.json download_url ({feed['download_url']})"
+        )
+
+    return asset
+
+
+def _parse_reported_size(status, headers):
+    if status == 206:
+        content_range = headers.get("Content-Range")
+        if content_range:
+            match = CONTENT_RANGE_RE.fullmatch(content_range.strip())
+            if match:
+                return int(match.group(1))
+        return None
+    content_length = headers.get("Content-Length")
+    if content_length is not None:
+        stripped = content_length.strip()
+        if stripped.isdigit():
+            return int(stripped)
+    return None
+
+
+def verify_download_url(download_url, expected_size, timeout=DEFAULT_HTTP_TIMEOUT):
+    """Verify that download_url answers over HTTPS with a matching byte size if reported."""
+    base_headers = {"User-Agent": "Markode-Release-Check/1.0"}
+
+    def _probe(method, extra_headers=None):
+        headers = dict(base_headers)
+        if extra_headers:
+            headers.update(extra_headers)
+        request = urllib.request.Request(download_url, headers=headers, method=method)
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", None)
+            if status is None:
+                status = response.getcode()
+            final_url = response.geturl() or download_url
+            resp_headers = response.headers
+            if method == "GET":
+                response.read(1)
+            return status, resp_headers, final_url
+
+    try:
+        status, resp_headers, final_url = _probe("HEAD")
+    except urllib.error.HTTPError as err:
+        code = err.code
+        err.close()
+        if code in (403, 405, 501):
+            try:
+                status, resp_headers, final_url = _probe("GET", {"Range": "bytes=0-0"})
+            except urllib.error.HTTPError as get_err:
+                get_code = get_err.code
+                get_err.close()
+                raise RuntimeError(
+                    f"download_url failed ranged GET check with HTTP {get_code}: {download_url}"
+                ) from get_err
+            except (urllib.error.URLError, OSError) as get_err:
+                reason = getattr(get_err, "reason", get_err)
+                raise RuntimeError(
+                    f"download_url could not be reached ({reason}): {download_url}"
+                ) from get_err
+        else:
+            raise RuntimeError(
+                f"download_url failed HEAD check with HTTP {code}: {download_url}"
+            ) from err
+    except (urllib.error.URLError, OSError) as err:
+        reason = getattr(err, "reason", err)
+        raise RuntimeError(
+            f"download_url could not be reached ({reason}): {download_url}"
+        ) from err
+
+    if status not in (200, 206):
+        raise RuntimeError(
+            f"download_url returned unexpected HTTP status {status}: {download_url}"
+        )
+
+    final_scheme = urlparse(final_url).scheme.lower()
+    if final_scheme != "https":
+        raise RuntimeError(
+            f"download_url redirected to non-HTTPS URL ({final_url}): {download_url}"
+        )
+
+    reported_size = _parse_reported_size(status, resp_headers)
+    if reported_size is not None and reported_size != expected_size:
+        raise ValueError(
+            f"download_url reported size ({reported_size} bytes) does not match updates.json size ({expected_size} bytes): {download_url}"
+        )
+
+    return status, reported_size, final_url
+
+
 def inspect_remote_feed(repo, branch, feed, new_key):
     """Inspect existing gh-pages head and enforce no-downgrade and schema checks.
 
@@ -343,8 +525,24 @@ def main(argv):
     feed, new_key = load_and_validate_feed(args.feed, args.dmg)
 
     if args.dry_run:
-        remote_note = "not checked"
-        try:
+        if args.offline:
+            asset_note = "skipped (--offline)"
+            url_note = "skipped (--offline)"
+            remote_note = "skipped (--offline)"
+        else:
+            asset = verify_github_release_asset(args.repo, feed)
+            asset_note = (
+                f"verified ({asset['name']}, {asset['size']} bytes, {asset['digest']})"
+            )
+            status, reported_size, _ = verify_download_url(
+                feed["download_url"], feed["size"]
+            )
+            size_info = (
+                f"{reported_size} bytes"
+                if reported_size is not None
+                else "size header omitted"
+            )
+            url_note = f"verified (HTTP {status}, {size_info})"
             parent, _, identical, previous_summary = inspect_remote_feed(
                 args.repo, args.branch, feed, new_key
             )
@@ -356,8 +554,6 @@ def main(argv):
                 remote_note = f"fast-forward on {args.branch} ({parent[:12]}, no existing updates.json)"
             else:
                 remote_note = f"create new root commit on branch {args.branch}"
-        except RuntimeError as err:
-            remote_note = f"skipped remote check ({err})"
 
         print("Dry run validation passed (no GitHub changes made):")
         print(f"  Repository:  {args.repo}")
@@ -367,9 +563,14 @@ def main(argv):
         print(f"  DMG:         {args.dmg} ({feed['size']} bytes)")
         print(f"  SHA-256:     {feed['sha256']}")
         print(f"  URL:         {feed['download_url']}")
+        print(f"  Asset check: {asset_note}")
+        print(f"  URL check:   {url_note}")
         print(f"  Files:       updates.json, .nojekyll")
         print(f"  Remote plan: {remote_note}")
         return 0
+
+    verify_github_release_asset(args.repo, feed)
+    verify_download_url(feed["download_url"], feed["size"])
 
     # Check existing Pages ownership before changing any branch content.
     pages = gh_api(args.repo, "pages", optional=True)

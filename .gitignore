@@ -7,3 +7,7 @@ xcuserdata/
 DerivedData/
 __pycache__/
 *.pyc
+.env*
+*.p8
+*.p12
+*.dmg

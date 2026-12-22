@@ -294,10 +294,38 @@ fileprivate final class NoteTextView: NSTextView {
     var onCancel: (() -> Void)?
     var onMoveToWindow: (() -> Void)?
     var onWidthChange: (() -> Void)?
+    private var cursorTrackingArea: NSTrackingArea?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, NSCursor.current == NSCursor.iBeam {
+            NSCursor.arrow.set()
+        }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         onMoveToWindow?()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = cursorTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        NSCursor.arrow.set()
     }
 
     override func setFrameSize(_ newSize: NSSize) {

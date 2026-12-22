@@ -42,7 +42,7 @@ public struct CaptureSession: Codable, Identifiable, Hashable, Sendable {
     public var frameSize: PixelSize
     /// Frame pixels per screen point (2.0 on Retina).
     public var scale: Double
-    /// On-screen windows at capture time, front-most first.
+    /// On-screen windows at capture time, front-most first. Stored sessions clear per-window titles.
     public var windows: [WindowContext]
 
     public init(
@@ -66,5 +66,16 @@ public struct CaptureSession: Codable, Identifiable, Hashable, Sendable {
         let mx = rect.midX
         let my = rect.midY
         return windows.first { $0.frame.contains(x: mx, y: my) }
+    }
+
+    /// Returns a copy with `title` cleared to `nil` on every entry in `windows`.
+    func strippingWindowTitles() -> CaptureSession {
+        var copy = self
+        copy.windows = windows.map { window in
+            var copy = window
+            copy.title = nil
+            return copy
+        }
+        return copy
     }
 }

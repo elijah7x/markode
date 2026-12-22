@@ -28,8 +28,13 @@ nonisolated struct Shortcut: Codable, Hashable, Sendable {
         if (modifiers & Self.optionBit) != 0 { result.append("⌥") }
         if (modifiers & Self.shiftBit) != 0 { result.append("⇧") }
         if (modifiers & Self.cmdBit) != 0 { result.append("⌘") }
-        result.append(keyLabel)
+        // Persisted shortcuts may still have the old English key names.
+        result.append(Self.specialKeyLabels[keyCode] ?? keyLabel)
         return result
+    }
+
+    var newCaptureTitle: String {
+        String(localized: "New Capture (\(displayString))")
     }
 
     @MainActor
@@ -75,13 +80,13 @@ nonisolated struct Shortcut: Codable, Hashable, Sendable {
     ]
 
     private static let specialKeyLabels: [UInt32: String] = [
-        36: "Return",
-        76: "Return",
-        48: "Tab",
-        49: "Space",
-        51: "Delete",
+        36: "↩",
+        76: "↩",
+        48: "⇥",
+        49: "␣",
+        51: "⌫",
         117: "⌦",
-        53: "Esc",
+        53: "⎋",
         123: "←",
         124: "→",
         125: "↓",

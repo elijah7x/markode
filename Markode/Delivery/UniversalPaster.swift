@@ -4,13 +4,14 @@ import Carbon.HIToolbox
 import MarkodeCore
 
 nonisolated enum UniversalPasteError: Error, Sendable {
-    case accessibilityDenied
-    case notRunning(String)
-    case noVisibleWindow(String)
-    case noEditableInput(String)
-    case focusChanged(String)
-    case activationTimedOut(String)
+    case unverifiedTarget
+    case clipboardChanged
+    case afterImages
     case eventFailed
+}
+
+nonisolated enum PasteResult: Sendable {
+    case confirmed, unconfirmed
 }
 
 private struct PasteboardSnapshot {
@@ -49,111 +50,128 @@ private struct PasteboardSnapshot {
 }
 
 enum UniversalPaster {
+    private static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+
+    /// Marks the write as transient only for automatic copies: clipboard managers skip those,
+    /// while a copy the user asked for belongs in their history.
+    static func copyText(_ text: String, automatic: Bool = false) -> Bool {
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string) else { return false }
+        if automatic { item.setData(Data(), forType: transient) }
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.writeObjects([item])
+    }
+
+    /// Pastes only while the target still shows the window and conversation in `confirmed`.
     static func paste(
         bundle: ExportedBundle,
-        to bundleID: String,
-        appName: String,
-        mode: AgentPasteMode
-    ) async throws {
-        guard AccessibilityPermission.isGranted else {
-            throw UniversalPasteError.accessibilityDenied
+        to target: DeliveryTarget,
+        confirmed: InspectedTargetContext?
+    ) async throws -> PasteResult {
+        guard let confirmed, case .application(let bundleID, _) = target,
+              AccessibilityPermission.isGranted, !AgentCatalog.isExcluded(bundleID: bundleID),
+              let app = runningApplication(for: bundleID) else {
+            throw UniversalPasteError.unverifiedTarget
         }
-        guard let app = runningApplication(for: bundleID) else {
-            throw UniversalPasteError.notRunning(appName)
+        let pid = app.processIdentifier
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.1)
+        await AccessibilityTree.prepare(app)
+        guard let window = axElement(application, attribute: kAXFocusedWindowAttribute)
+            ?? axElement(application, attribute: kAXMainWindowAttribute) else {
+            throw UniversalPasteError.unverifiedTarget
         }
+        // Some apps leave the title empty; the window element itself still pins the target.
+        let title = axString(window, attribute: kAXTitleAttribute)
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: app.bundleIdentifier ?? bundleID)
+        if app.isHidden { app.unhide() }
+        app.activate()
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
 
-        let pasteboard = NSPasteboard.general
-        let resolvedBundleID = app.bundleIdentifier ?? bundleID
-        NSApp.yieldActivation(toApplicationWithBundleIdentifier: resolvedBundleID)
-        if app.isHidden {
-            app.unhide()
-        }
-        _ = app.activate()
-        raiseFocusedOrMainWindow(for: app.processIdentifier)
-
-        let expectedLowered = resolvedBundleID.lowercased()
-        let deadline = ContinuousClock.now + .milliseconds(500)
-        var isFrontmost = isFrontmostApplication(bundleIDLowered: expectedLowered)
-        while !isFrontmost && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(40))
-            isFrontmost = isFrontmostApplication(bundleIDLowered: expectedLowered)
-        }
-
-        guard isFrontmost else {
-            throw UniversalPasteError.activationTimedOut(appName)
-        }
-
-        try? await Task.sleep(for: .milliseconds(120))
-
-        guard isFrontmostApplication(bundleIDLowered: expectedLowered) else {
-            throw UniversalPasteError.focusChanged(appName)
+        func focusedInput() -> AXUIElement? {
+            guard let current = axElement(application, attribute: kAXFocusedWindowAttribute),
+                  CFEqual(current, window), axString(current, attribute: kAXTitleAttribute) == title,
+                  let input = axElement(application, attribute: kAXFocusedUIElementAttribute)
+                    ?? axElement(current, attribute: kAXFocusedUIElementAttribute),
+                  TargetInspector.isEditableInput(input),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+            return input
         }
 
-        try verifyTargetFocus(for: app.processIdentifier, appName: appName, mode: mode)
+        let deadline = ContinuousClock.now + .milliseconds(2500)
+        var candidate = focusedInput()
+        while candidate == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+            candidate = focusedInput()
+        }
+        guard let input = candidate else { throw UniversalPasteError.unverifiedTarget }
 
-        // Capture the user's clipboard only right before Markode writes to it.
-        let snapshot = PasteboardSnapshot.capture(from: pasteboard)
-        var lastWrittenChangeCount: Int?
+        let board = NSPasteboard.general
+        let originalCount = board.changeCount
+        let snapshot = PasteboardSnapshot.capture(from: board)
+        var ownedCount: Int?
+        var sentImages = false
+        defer {
+            if let ownedCount { snapshot.restoreIfUnchanged(expectedChangeCount: ownedCount) }
+        }
 
-        if mode == .richDraft && !bundle.attachmentURLs.isEmpty {
-            guard isFrontmostApplication(bundleIDLowered: expectedLowered) else {
-                throw UniversalPasteError.focusChanged(appName)
+        func writeAndPaste(_ items: [NSPasteboardItem]) async throws {
+            let latest = await TargetInspector.inspect(target: target, tivanoEdition: nil)
+            guard latest.showsSameTarget(as: confirmed) else {
+                throw UniversalPasteError.unverifiedTarget
             }
-            pasteboard.clearContents()
-            pasteboard.writeObjects(bundle.attachmentURLs as [NSURL])
-            lastWrittenChangeCount = pasteboard.changeCount
-            do {
-                try postCommandV()
-            } catch {
-                if let expected = lastWrittenChangeCount {
-                    snapshot.restoreIfUnchanged(expectedChangeCount: expected, pasteboard: pasteboard)
-                }
-                throw error
+            let key = pasteKey()
+            guard board.changeCount == (ownedCount ?? originalCount) else {
+                throw UniversalPasteError.clipboardChanged
             }
-            try? await Task.sleep(for: .milliseconds(240))
+            ownedCount = board.clearContents()
+            guard board.writeObjects(items) else { throw UniversalPasteError.eventFailed }
+            ownedCount = board.changeCount
+            let current = focusedInput()
+            guard board.changeCount == ownedCount else { throw UniversalPasteError.clipboardChanged }
+            guard let current, CFEqual(current, input) else { throw UniversalPasteError.unverifiedTarget }
+            try postCommandV(key)
         }
 
-        guard isFrontmostApplication(bundleIDLowered: expectedLowered) else {
-            if let expected = lastWrittenChangeCount {
-                snapshot.restoreIfUnchanged(expectedChangeCount: expected, pasteboard: pasteboard)
-            }
-            throw UniversalPasteError.focusChanged(appName)
-        }
-
-        if mode == .richDraft {
-            do {
-                try verifyTargetFocus(for: app.processIdentifier, appName: appName, mode: mode)
-            } catch {
-                if let expected = lastWrittenChangeCount {
-                    snapshot.restoreIfUnchanged(expectedChangeCount: expected, pasteboard: pasteboard)
-                }
-                throw error
-            }
-        }
-
-        pasteboard.clearContents()
-        pasteboard.setString(bundle.promptText, forType: .string)
-        let finalChangeCount = pasteboard.changeCount
         do {
-            // Drafts only: paste into the composer, never post Return/Enter.
-            try postCommandV()
-        } catch {
-            snapshot.restoreIfUnchanged(expectedChangeCount: finalChangeCount, pasteboard: pasteboard)
-            throw error
-        }
+            if !bundle.attachmentURLs.isEmpty {
+                let files = try bundle.attachmentURLs.map { url in
+                    let item = NSPasteboardItem()
+                    guard item.setString(url.absoluteString, forType: .fileURL),
+                          item.setData(Data(), forType: transient) else { throw UniversalPasteError.eventFailed }
+                    return item
+                }
+                try await writeAndPaste(files)
+                sentImages = true
+                try await Task.sleep(for: .milliseconds(240))
+            }
 
-        Task {
-            try? await Task.sleep(for: .milliseconds(650))
-            snapshot.restoreIfUnchanged(expectedChangeCount: finalChangeCount)
+            let text = NSPasteboardItem()
+            guard text.setString(bundle.promptText, forType: .string),
+                  text.setData(Data(), forType: transient) else { throw UniversalPasteError.eventFailed }
+            let before = axString(input, attribute: kAXValueAttribute)
+            let expected = comparable(bundle.promptText)
+            try await writeAndPaste([text])
+            let timeout = ContinuousClock.now + .seconds(2)
+            while ContinuousClock.now < timeout {
+                if let before, let after = axString(input, attribute: kAXValueAttribute),
+                   before != after, comparable(after).contains(expected) { return .confirmed }
+                if Task.isCancelled {
+                    await Task.detached { try? await Task.sleep(until: timeout, clock: .continuous) }.value
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return .unconfirmed
+        } catch {
+            if sentImages { throw UniversalPasteError.afterImages }
+            throw error
         }
     }
 
-    @discardableResult
-    static func copyDraftAndActivate(bundle: ExportedBundle, bundleID: String) -> Bool {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(bundle.promptText, forType: .string)
-        return activateApp(bundleID: bundleID)
+    /// Rich composers re-wrap lines and turn backticks into code spans, so compare without them.
+    private static func comparable(_ text: String) -> String {
+        String(text.filter { !$0.isWhitespace && $0 != "`" })
     }
 
     @discardableResult
@@ -195,49 +213,6 @@ enum UniversalPaster {
         }
     }
 
-    private static let editableComposerRoles: Set<String> = [
-        "AXTextArea",
-        "AXTextField",
-        "AXComboBox",
-        "AXWebArea",
-    ]
-
-    private static func isFrontmostApplication(bundleIDLowered: String) -> Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() == bundleIDLowered
-    }
-
-    private static func verifyTargetFocus(
-        for pid: pid_t,
-        appName: String,
-        mode: AgentPasteMode
-    ) throws {
-        let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, 0.25)
-
-        let windowElement = axElement(appElement, attribute: kAXFocusedWindowAttribute)
-            ?? axElement(appElement, attribute: kAXMainWindowAttribute)
-        guard let windowElement else {
-            throw UniversalPasteError.noVisibleWindow(appName)
-        }
-
-        guard mode == .richDraft else {
-            return
-        }
-
-        let focusedElement = axElement(appElement, attribute: kAXFocusedUIElementAttribute)
-            ?? axElement(windowElement, attribute: kAXFocusedUIElementAttribute)
-        guard let focusedElement,
-              let role = axString(focusedElement, attribute: kAXRoleAttribute),
-              editableComposerRoles.contains(role) else {
-            throw UniversalPasteError.noEditableInput(appName)
-        }
-
-        if let subrole = axString(focusedElement, attribute: kAXSubroleAttribute),
-           subrole == "AXSearchField" {
-            throw UniversalPasteError.noEditableInput(appName)
-        }
-    }
-
     private static func axString(_ element: AXUIElement, attribute: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
@@ -257,16 +232,39 @@ enum UniversalPaster {
         return (value as! AXUIElement)
     }
 
-    private static func postCommandV() throws {
+    private static func pasteKey() -> CGKeyCode {
+        let fallback = CGKeyCode(kVK_ANSI_V)
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+        else { return fallback }
+        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+        return withExtendedLifetime(source) {
+            guard let bytes = CFDataGetBytePtr(data) else { return fallback }
+            let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+            for key in UInt16(0)...127 {
+                var state: UInt32 = 0
+                var length = 0
+                var character: UniChar = 0
+                let status = UCKeyTranslate(
+                    layout, key, UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
+                    OptionBits(kUCKeyTranslateNoDeadKeysMask), &state, 1, &length, &character
+                )
+                if status == noErr, length == 1, character == 0x76 { return key }
+            }
+            return fallback
+        }
+    }
+
+    private static func postCommandV(_ key: CGKeyCode) throws {
         guard let source = CGEventSource(stateID: .hidSystemState),
               let keyDown = CGEvent(
                   keyboardEventSource: source,
-                  virtualKey: CGKeyCode(kVK_ANSI_V),
+                  virtualKey: key,
                   keyDown: true
               ),
               let keyUp = CGEvent(
                   keyboardEventSource: source,
-                  virtualKey: CGKeyCode(kVK_ANSI_V),
+                  virtualKey: key,
                   keyDown: false
               ) else {
             throw UniversalPasteError.eventFailed

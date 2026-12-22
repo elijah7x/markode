@@ -11,6 +11,7 @@ private final class FloatingButtonInteraction {
 private struct FloatingButtonContentView: View {
     let model: AppModel
     let interaction: FloatingButtonInteraction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -30,9 +31,9 @@ private struct FloatingButtonContentView: View {
                         .frame(width: 18, height: 18)
                 }
                 .frame(width: 38, height: 38)
-                .scaleEffect(interaction.isPressed ? 0.93 : (interaction.isHovering ? 1.03 : 1.0))
-                .animation(.snappy(duration: 0.16), value: interaction.isHovering)
-                .animation(.snappy(duration: 0.16), value: interaction.isPressed)
+                .scaleEffect(reduceMotion ? 1 : (interaction.isPressed ? 0.93 : (interaction.isHovering ? 1.03 : 1.0)))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: interaction.isHovering)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: interaction.isPressed)
                 .frame(width: 48, height: 48)
 
             if model.stagedCount > 0 {
@@ -67,6 +68,10 @@ private final class FloatingButtonHostView: NSView {
         hostingView.frame = bounds
         hostingView.autoresizingMask = [.width, .height]
         addSubview(hostingView)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(String(localized: "New Capture"))
+        setAccessibilityChildren([])
     }
 
     @available(*, unavailable)
@@ -77,6 +82,12 @@ private final class FloatingButtonHostView: NSView {
     func resetInteraction() {
         interaction.isHovering = false
         interaction.isPressed = false
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let model, !model.isMarking else { return false }
+        model.startMarking()
+        return true
     }
 
     override func updateTrackingAreas() {
@@ -154,8 +165,14 @@ private final class FloatingButtonHostView: NSView {
         interaction.isPressed = false
         let menu = NSMenu()
 
+        let title: String
+        if let model, model.preferences.hotkeyEnabled, !model.hotkeyRegistrationFailed {
+            title = model.preferences.hotkey.newCaptureTitle
+        } else {
+            title = String(localized: "New Capture")
+        }
         let markItem = NSMenuItem(
-            title: String(localized: "Mark Screen"),
+            title: title,
             action: #selector(markScreen(_:)),
             keyEquivalent: ""
         )
@@ -220,6 +237,11 @@ final class FloatingButtonController {
             hostView.resetInteraction()
         }
         panel?.orderOut(nil)
+        if model?.preferences.floatingButtonEnabled != true {
+            panel?.contentView = nil
+            panel?.close()
+            panel = nil
+        }
     }
 
     private func ensurePanel() -> NSPanel {

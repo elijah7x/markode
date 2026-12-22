@@ -17,6 +17,8 @@ struct RGBA8: Equatable {
     static let black = RGBA8(r: 0, g: 0, b: 0, a: 255)
     /// Box and badge fill of `ImageRendering.annotatedOverview`: sRGB (46, 122, 230).
     static let badgeBlue = RGBA8(r: 46, g: 122, b: 230, a: 255)
+    /// Mask fill of `ImageRendering.redacted`: opaque sRGB (0.16, 0.17, 0.19).
+    static let redactedMask = RGBA8(r: 41, g: 43, b: 48, a: 255)
 
     /// Every colour channel within `tolerance`; alpha must match exactly.
     func isNear(_ other: RGBA8, tolerance: Int = 2) -> Bool {
@@ -37,12 +39,6 @@ struct RGBA8: Equatable {
 
     var isBadgeBlue: Bool {
         isNear(.badgeBlue, tolerance: 3)
-    }
-
-    /// What a block of the red/blue checkerboard averages to once pixelated: neither colour survived.
-    /// Wide enough to absorb resampling ringing, tight enough to reject a point-sampled block.
-    var isRedBlueBlend: Bool {
-        a == 255 && r >= 32 && r <= 223 && b >= 32 && b <= 223 && g <= 64
     }
 }
 
@@ -329,10 +325,10 @@ struct AnnotationRenderingTests {
         #expect(Set([arrow, arrow, reversed, rect, highlight]).count == 4)
     }
 
-    // MARK: pixelated
+    // MARK: redacted
 
     @Test
-    func pixelatedBlendsTopLeftRegionAndLeavesRestUntouched() throws {
+    func redactedFillsTopLeftRegionUniformlyAndLeavesRestUntouched() throws {
         let source = try makeCheckerboardImage()
         let before = try RGBAImage.read(source)
         // Fixture sanity: row 0 is the top row, so the checkerboard sits in the top-left corner.
@@ -345,52 +341,62 @@ struct AnnotationRenderingTests {
         #expect(before[0, 32] == .green)
         #expect(before[63, 63] == .green)
 
-        let pixelated = try #require(
-            ImageRendering.pixelated(
+        let redacted = try #require(
+            ImageRendering.redacted(
                 source,
-                rects: [PixelRect(x: 0, y: 0, width: 32, height: 32)],
-                blockSize: 16
+                rects: [PixelRect(x: 0, y: 0, width: 32, height: 32)]
             )
         )
-        #expect(pixelated.width == 64)
-        #expect(pixelated.height == 64)
-        let after = try RGBAImage.read(pixelated)
+        #expect(redacted.width == 64)
+        #expect(redacted.height == 64)
+        let after = try RGBAImage.read(redacted)
 
-        // Top-left 32×32: every pixel is now a red/blue blend, which proves both that the pixels
-        // were really mutated and that the rect was read top-left (a bottom-left orientation would
-        // have left this quadrant as checkerboard).
+        // Top-left 32×32: every pixel is identical and matches opaque sRGB (0.16, 0.17, 0.19).
+        let maskPixel = after[0, 0]
+        #expect(maskPixel.a == 255)
+        #expect(maskPixel.isNear(.redactedMask, tolerance: 1))
         let topLeft = PixelRect(x: 0, y: 0, width: 32, height: 32)
-        #expect(after.count(in: topLeft, where: { !$0.isRedBlueBlend }) == 0)
-
-        // The blend is uniform: all four 16×16 blocks average to the same colour.
-        var minima = [255, 255, 255]
-        var maxima = [0, 0, 0]
-        for y in 0..<32 {
-            for x in 0..<32 {
-                let px = after[x, y]
-                let channels = [Int(px.r), Int(px.g), Int(px.b)]
-                for i in 0..<3 {
-                    minima[i] = min(minima[i], channels[i])
-                    maxima[i] = max(maxima[i], channels[i])
-                }
-            }
-        }
-        #expect(maxima[0] - minima[0] <= 64)
-        #expect(maxima[1] - minima[1] <= 64)
-        #expect(maxima[2] - minima[2] <= 64)
+        #expect(after.count(in: topLeft, where: { $0 == maskPixel }) == 1024)
 
         // Every pixel outside the rect is still the original pure green.
         let isGreen = { (px: RGBA8) -> Bool in px.isNear(.green) }
-        // bottom-left
         #expect(after.count(in: PixelRect(x: 0, y: 32, width: 32, height: 32), where: isGreen) == 1024)
-        // bottom-right
         #expect(after.count(in: PixelRect(x: 32, y: 32, width: 32, height: 32), where: isGreen) == 1024)
-        // top-right
         #expect(after.count(in: PixelRect(x: 32, y: 0, width: 32, height: 32), where: isGreen) == 1024)
     }
 
     @Test
-    func pixelatedLeavesImageUnchangedForEmptyAndOutOfBoundsRects() throws {
+    func redactedOutputIsUniformAndIndependentOfSourcePixels() throws {
+        let maskRect = PixelRect(x: 8, y: 12, width: 40, height: 28)
+
+        let brightSource = try RGBAImage.make(width: 64, height: 64) { x, y in
+            if maskRect.contains(x: x, y: y) {
+                return (x + y).isMultiple(of: 2) ? .white : .red
+            }
+            return .green
+        }
+        let darkAndClearSource = try RGBAImage.make(width: 64, height: 64) { x, y in
+            if maskRect.contains(x: x, y: y) {
+                return x < 28 ? .black : RGBA8(r: 0, g: 0, b: 0, a: 0)
+            }
+            return .green
+        }
+
+        let redactedA = try #require(ImageRendering.redacted(brightSource, rects: [maskRect]))
+        let redactedB = try #require(ImageRendering.redacted(darkAndClearSource, rects: [maskRect]))
+        let pixelsA = try RGBAImage.read(redactedA)
+        let pixelsB = try RGBAImage.read(redactedB)
+
+        let expected = pixelsA[maskRect.x, maskRect.y]
+        #expect(expected.a == 255)
+        #expect(expected.isNear(.redactedMask, tolerance: 1))
+        #expect(pixelsA.pixels == pixelsB.pixels)
+        #expect(pixelsA.count(in: maskRect, where: { $0 == expected }) == maskRect.area)
+        #expect(pixelsB.count(in: maskRect, where: { $0 == expected }) == maskRect.area)
+    }
+
+    @Test
+    func redactedLeavesImageUnchangedForEmptyAndOutOfBoundsRects() throws {
         let source = try makeCheckerboardImage()
         let before = try RGBAImage.read(source)
         let ignored: [[PixelRect]] = [
@@ -406,7 +412,8 @@ struct AnnotationRenderingTests {
             [PixelRect(x: 0, y: 0, width: 0, height: 0), PixelRect(x: 200, y: 200, width: 10, height: 10)],
         ]
         for rects in ignored {
-            let output = try #require(ImageRendering.pixelated(source, rects: rects, blockSize: 16))
+            let output = try #require(ImageRendering.redacted(source, rects: rects))
+            #expect(output === source)
             let after = try RGBAImage.read(output)
             #expect(after.width == 64 && after.height == 64)
             let differing = zip(after.pixels, before.pixels).filter { abs(Int($0) - Int($1)) > 1 }.count
@@ -415,50 +422,21 @@ struct AnnotationRenderingTests {
     }
 
     @Test
-    func pixelatedHonorsBlockSize() throws {
-        // Top-left 32×32 in 8-pixel columns: red | blue | green | white. A 16-pixel block therefore
-        // spans exactly two of them (red+blue, then green+white); 8-pixel blocks would stay pure
-        // and a 32-pixel block would mix all four.
-        let source = try RGBAImage.make(width: 64, height: 64) { x, y in
-            guard x < 32, y < 32 else { return .black }
-            if x < 16 {
-                return x < 8 ? .red : .blue
-            }
-            return x < 24 ? .green : .white
-        }
-        let output = try #require(
-            ImageRendering.pixelated(source, rects: [PixelRect(x: 0, y: 0, width: 32, height: 32)], blockSize: 16)
-        )
-        let after = try RGBAImage.read(output)
-
-        // Columns 0..<16: every 16×16 block blends red and blue only.
-        let redBlueBlocks = PixelRect(x: 0, y: 0, width: 16, height: 32)
-        #expect(after.count(in: redBlueBlocks, where: { $0.isRedBlueBlend }) == 512)
-        // Columns 16..<32: every 16×16 block blends green and white only.
-        let greenWhiteBlocks = PixelRect(x: 16, y: 0, width: 16, height: 32)
-        let isGreenWhiteBlend = { (px: RGBA8) -> Bool in
-            px.a == 255 && px.r >= 32 && px.r <= 223 && px.b >= 32 && px.b <= 223 && px.g >= 191
-        }
-        #expect(after.count(in: greenWhiteBlocks, where: isGreenWhiteBlend) == 512)
-        // Everything outside the rect is untouched.
-        #expect(after.count(in: PixelRect(x: 0, y: 32, width: 64, height: 32), where: { $0 == .black }) == 2048)
-        #expect(after.count(in: PixelRect(x: 32, y: 0, width: 32, height: 32), where: { $0 == .black }) == 1024)
-    }
-
-    @Test
-    func pixelatedClampsPartiallyOutOfBoundsRectToTheImage() throws {
+    func redactedClampsPartiallyOutOfBoundsRectToTheImage() throws {
         let source = try makeCheckerboardImage()
         // Spans x −16..<16 and y −16..<16, so only the in-image 16×16 corner may change.
         let output = try #require(
-            ImageRendering.pixelated(
+            ImageRendering.redacted(
                 source,
-                rects: [PixelRect(x: -16, y: -16, width: 32, height: 32)],
-                blockSize: 16
+                rects: [PixelRect(x: -16, y: -16, width: 32, height: 32)]
             )
         )
         let after = try RGBAImage.read(output)
 
-        #expect(after.count(in: PixelRect(x: 0, y: 0, width: 16, height: 16), where: { $0.isRedBlueBlend }) == 256)
+        let maskPixel = after[0, 0]
+        #expect(maskPixel.a == 255)
+        #expect(maskPixel.isNear(.redactedMask, tolerance: 1))
+        #expect(after.count(in: PixelRect(x: 0, y: 0, width: 16, height: 16), where: { $0 == maskPixel }) == 256)
 
         // The rest of the checkerboard quadrant keeps its original pixels.
         let isCheckerboard = { (px: RGBA8) -> Bool in px == .red || px == .blue }

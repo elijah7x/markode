@@ -45,7 +45,8 @@ final class PermissionCompanionController {
     @ObservationIgnored private var followUpTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var hasPositionedFallback = false
     @ObservationIgnored private var seenSystemSettingsWindow = false
-    @ObservationIgnored private var missingSettingsSince: Date?
+    @ObservationIgnored private var lastSettingsFrame: NSRect?
+    @ObservationIgnored private var missingSettingsSince: ContinuousClock.Instant?
 
     var allGranted: Bool {
         screenRecordingGranted && accessibilityGranted
@@ -124,6 +125,9 @@ final class PermissionCompanionController {
         autoDismissTask = nil
         activeKind = kind
         isPresented = true
+        seenSystemSettingsWindow = false
+        lastSettingsFrame = nil
+        missingSettingsSince = .now
 
         openSystemSettings(for: kind)
 
@@ -145,8 +149,13 @@ final class PermissionCompanionController {
         isPresented = false
         hasPositionedFallback = false
         seenSystemSettingsWindow = false
+        lastSettingsFrame = nil
         missingSettingsSince = nil
         panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel?.close()
+        panel = nil
+        hostingView = nil
     }
 
     fileprivate func handleIconDragEnded() {
@@ -234,16 +243,18 @@ final class PermissionCompanionController {
             pollTimer = poll
         }
 
-        if trackingTimer == nil {
-            let tracking = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.updatePanelPlacement()
-                }
-            }
-            tracking.tolerance = 0.008
-            RunLoop.main.add(tracking, forMode: .common)
-            trackingTimer = tracking
+    }
+
+    private func trackSettingsWindow(moving: Bool) {
+        let interval = moving ? 1.0 / 30.0 : 1.0 / 5.0
+        guard trackingTimer?.timeInterval != interval else { return }
+        trackingTimer?.invalidate()
+        let tracking = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updatePanelPlacement() }
         }
+        tracking.tolerance = interval * 0.1
+        RunLoop.main.add(tracking, forMode: .common)
+        trackingTimer = tracking
     }
 
     private func stopTimers() {
@@ -274,6 +285,8 @@ final class PermissionCompanionController {
         }
 
         if let settingsFrame = Self.locateSystemSettingsWindowFrame() {
+            trackSettingsWindow(moving: lastSettingsFrame != nil && lastSettingsFrame != settingsFrame)
+            lastSettingsFrame = settingsFrame
             seenSystemSettingsWindow = true
             missingSettingsSince = nil
             let targetOrigin = Self.dockedOrigin(for: panel.frame.size, beside: settingsFrame)
@@ -284,16 +297,14 @@ final class PermissionCompanionController {
             }
             hasPositionedFallback = true
         } else {
-            if seenSystemSettingsWindow {
-                let now = Date()
-                if let missingSince = missingSettingsSince {
-                    if now.timeIntervalSince(missingSince) >= 2.0 {
-                        dismiss()
-                        return
-                    }
-                } else {
-                    missingSettingsSince = now
-                }
+            trackSettingsWindow(moving: false)
+            lastSettingsFrame = nil
+            let now = ContinuousClock.now
+            let missingSince = missingSettingsSince ?? now
+            missingSettingsSince = missingSince
+            if missingSince.duration(to: now) >= .seconds(seenSystemSettingsWindow ? 2 : 30) {
+                dismiss()
+                return
             }
             if !hasPositionedFallback {
                 panel.setFrameOrigin(Self.fallbackOrigin(for: panel.frame.size))
@@ -697,7 +708,7 @@ struct PermissionCompanionCardView: View {
 
             Text(verbatim: "\(controller.grantedCount) / 2")
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(controller.allGranted ? Theme.statusReady : Theme.inkSecondary)
+                .foregroundStyle(Theme.inkSecondary)
                 .padding(.trailing, 2)
         }
     }
@@ -780,19 +791,11 @@ struct PermissionCompanionCardView: View {
         return HStack(alignment: .center, spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        granted
-                            ? Theme.accentSoft
-                            : (isActive ? Theme.accentSoft : Theme.controlFill)
-                    )
+                    .fill(isActive && !granted ? Theme.accentSoft : Theme.controlFill)
 
                 Image(systemName: kind.systemImage)
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(
-                        granted
-                            ? Theme.statusReady
-                            : (isActive ? Theme.accent : Theme.inkSecondary)
-                    )
+                    .foregroundStyle(isActive && !granted ? Theme.accent : Theme.inkSecondary)
             }
             .frame(width: 28, height: 28)
             .accessibilityHidden(true)
@@ -817,10 +820,10 @@ struct PermissionCompanionCardView: View {
                     Text("Granted")
                         .font(.system(size: 11.5, weight: .medium))
                 }
-                .foregroundStyle(Theme.statusReady)
+                .foregroundStyle(Theme.inkSecondary)
                 .padding(.horizontal, 9)
                 .frame(height: 24)
-                .background(Theme.accentSoft, in: Capsule(style: .continuous))
+                .background(Theme.controlFill, in: Capsule(style: .continuous))
             } else {
                 Button("Grant") {
                     controller.requestPermission(kind)
@@ -830,7 +833,6 @@ struct PermissionCompanionCardView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
-        .background(isActive && !granted ? Theme.accentSoft.opacity(0.45) : Color.clear)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: granted)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isActive)
     }

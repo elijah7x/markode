@@ -1,9 +1,11 @@
 #!/bin/bash
 # Publish a notarized Markode DMG to GitHub Releases.
 #
-# Verifies Developer ID code signature (Team OU), notarization stapler ticket, and
-# Gatekeeper spctl assessment, extracts and validates bilingual release notes from
-# CHANGELOG.md, and runs `gh release create` with the single DMG asset. Preview and
+# Verifies the release provenance manifest (<dmg>.json), fetches and verifies the
+# Git release tag locally and on origin against the recorded commit, verifies the
+# Developer ID code signature (Team OU), notarization stapler ticket, and Gatekeeper
+# spctl assessment, extracts and validates bilingual release notes from CHANGELOG.md,
+# and runs `gh release create --verify-tag` with the single DMG asset. Preview and
 # Beta releases automatically pass `--prerelease --latest=false`.
 #
 # Usage:
@@ -100,7 +102,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-required_tools=(python3 codesign xcrun spctl shasum stat)
+required_tools=(git python3 codesign xcrun spctl shasum stat)
 if [[ $dry_run -eq 0 ]]; then
     required_tools+=(gh)
 fi
@@ -225,11 +227,163 @@ PY
 IFS=$'\t' read -r release_version marketing_version build_number channel title <<< "$parsed_meta"
 
 tag="v$release_version"
+dmg_manifest="${dmg}.json"
+if [[ ! -f "$dmg_manifest" ]]; then
+    echo "Missing release provenance manifest $dmg_manifest. Run scripts/release.sh first." >&2
+    exit 1
+fi
+
 asset_label="$dmg_name (Apple silicon, notarized)"
 notes="$(mktemp -t markode-release-notes)"
 trap 'rm -f "$notes"' EXIT
 
 step() { printf '\n==> %s\n' "$1"; }
+
+dmg_size="$(stat -f %z "$dmg")"
+dmg_sha256="$(shasum -a 256 "$dmg" | awk '{print $1}')"
+
+step "Verifying DMG provenance manifest $(basename "$dmg_manifest")"
+recorded_commit="$(python3 - "$dmg_manifest" "$dmg_name" "$release_version" "$build_number" "$dmg_sha256" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+manifest_path = Path(sys.argv[1])
+expected_dmg_name, expected_release_version, expected_build, actual_sha256 = sys.argv[2:6]
+
+COMMIT_RE = re.compile(r"\A[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
+SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+
+try:
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+except ValueError as err:
+    sys.stderr.write(f"Invalid JSON in {manifest_path}: {err}\n")
+    sys.exit(1)
+
+if not isinstance(data, dict):
+    sys.stderr.write(f"Manifest {manifest_path} must be a JSON object.\n")
+    sys.exit(1)
+
+commit = data.get("commit")
+if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit.lower()):
+    sys.stderr.write(
+        f"Manifest {manifest_path} has missing or invalid full git commit: {commit!r}\n"
+    )
+    sys.exit(1)
+commit = commit.lower()
+
+rec_release_version = data.get("release_version")
+if rec_release_version != expected_release_version:
+    sys.stderr.write(
+        f"Manifest release_version ({rec_release_version!r}) does not match DMG ({expected_release_version!r}).\n"
+    )
+    sys.exit(1)
+
+rec_build = data.get("build")
+if isinstance(rec_build, bool) or str(rec_build) != expected_build:
+    sys.stderr.write(
+        f"Manifest build ({rec_build!r}) does not match DMG ({expected_build!r}).\n"
+    )
+    sys.exit(1)
+
+rec_dmg = data.get("dmg")
+if rec_dmg is not None and rec_dmg != expected_dmg_name:
+    sys.stderr.write(
+        f"Manifest dmg ({rec_dmg!r}) does not match DMG filename ({expected_dmg_name!r}).\n"
+    )
+    sys.exit(1)
+
+rec_sha256 = data.get("sha256")
+if not isinstance(rec_sha256, str) or not SHA256_RE.fullmatch(rec_sha256.lower()):
+    sys.stderr.write(
+        f"Manifest {manifest_path} has missing or invalid sha256: {rec_sha256!r}\n"
+    )
+    sys.exit(1)
+rec_sha256 = rec_sha256.lower()
+
+if rec_sha256 != actual_sha256.lower():
+    sys.stderr.write(
+        f"DMG SHA-256 ({actual_sha256.lower()}) differs from manifest {manifest_path} ({rec_sha256}); refusing to publish.\n"
+    )
+    sys.exit(1)
+
+print(commit)
+PY
+)"
+
+step "Fetching tags and verifying $tag locally and on origin"
+if ! git -C "$root" fetch --tags origin; then
+    echo "Failed to fetch tags from origin; refusing to publish." >&2
+    exit 1
+fi
+
+python3 - "$root" "$tag" "$recorded_commit" <<'PY'
+import subprocess
+import sys
+
+root, tag, recorded_commit = sys.argv[1:4]
+ref_name = f"refs/tags/{tag}"
+
+local_ref = subprocess.run(
+    ["git", "-C", root, "show-ref", "--verify", "--quiet", ref_name],
+    capture_output=True,
+    text=True,
+)
+if local_ref.returncode != 0:
+    sys.stderr.write(
+        f"Tag {tag} does not exist locally ({ref_name}); create and push the tag before publishing.\n"
+    )
+    sys.exit(1)
+
+local_commit_proc = subprocess.run(
+    ["git", "-C", root, "rev-parse", "--verify", f"{ref_name}^{{commit}}"],
+    capture_output=True,
+    text=True,
+)
+if local_commit_proc.returncode != 0:
+    sys.stderr.write(
+        f"Could not resolve local tag {tag} to a commit: {local_commit_proc.stderr.strip()}\n"
+    )
+    sys.exit(1)
+local_commit = local_commit_proc.stdout.strip().lower()
+
+remote_proc = subprocess.run(
+    ["git", "-C", root, "ls-remote", "--tags", "origin", ref_name, f"{ref_name}^{{}}"],
+    capture_output=True,
+    text=True,
+)
+if remote_proc.returncode != 0:
+    sys.stderr.write(
+        f"Could not inspect tag {tag} on origin: {remote_proc.stderr.strip()}\n"
+    )
+    sys.exit(1)
+
+remote_refs = {}
+for line in remote_proc.stdout.splitlines():
+    parts = line.strip().split("\t", 1)
+    if len(parts) == 2:
+        remote_refs[parts[1]] = parts[0].lower()
+
+origin_commit = remote_refs.get(f"{ref_name}^{{}}") or remote_refs.get(ref_name)
+if not origin_commit:
+    sys.stderr.write(
+        f"Tag {tag} does not exist on origin; push {tag} to origin before publishing.\n"
+    )
+    sys.exit(1)
+
+if local_commit != recorded_commit:
+    sys.stderr.write(
+        f"Local tag {tag} points to {local_commit}, which differs from recorded DMG commit {recorded_commit}.\n"
+    )
+    sys.exit(1)
+
+if origin_commit != recorded_commit:
+    sys.stderr.write(
+        f"Origin tag {tag} points to {origin_commit}, which differs from recorded DMG commit {recorded_commit}.\n"
+    )
+    sys.exit(1)
+PY
 
 step "Validating bilingual CHANGELOG.md section [$release_version]"
 python3 "$root/scripts/build_changelog.py" --check "$release_version"
@@ -262,13 +416,11 @@ codesign --verify --strict \
 xcrun stapler validate "$dmg" > /dev/null
 spctl --assess --type open --context context:primary-signature --ignore-cache --no-cache "$dmg"
 
-dmg_size="$(stat -f %z "$dmg")"
-dmg_sha256="$(shasum -a 256 "$dmg" | awk '{print $1}')"
-
 gh_cmd=(
     gh release create "$tag"
     "$dmg#$asset_label"
     -R "$project"
+    --verify-tag
     --title "$title"
     --notes-file "$notes"
 )
@@ -283,10 +435,12 @@ if [[ $dry_run -eq 1 ]]; then
     step "Dry run summary (no GitHub changes made)"
     echo "Repository:      $project"
     echo "Tag:             $tag"
+    echo "Commit:          $recorded_commit"
     echo "Title:           $title"
     echo "Channel:         $channel"
     echo "Prerelease:      $([[ "$channel" != "stable" ]] && echo true || echo false)"
     echo "DMG:             $dmg ($dmg_size bytes)"
+    echo "Manifest:        $dmg_manifest"
     echo "SHA-256:         $dmg_sha256"
     printf 'Command:        '
     printf ' %q' "${gh_cmd[@]}"

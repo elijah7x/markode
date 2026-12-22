@@ -23,8 +23,8 @@ Both sibling Oort apps—Tivano and Token Taken—already run a zero-dependency 
    - *Cons*: Introduces a third-party Objective-C/XPC framework into an otherwise zero-dependency Swift 6 repository; expands code-signing and notarization complexity with nested XPC helper services; requires maintaining a separate EdDSA signing key lifecycle alongside Apple Developer ID + notarization; diverges from the native Swift updater already proven in Tivano and Token Taken.
    - *Verdict*: **Rejected**.
 
-2. **Zero-dependency native Swift updater (aligned with Tivano and Token Taken)**
-   - *Pros*: Zero external dependencies; clean `Markode (App) → MarkodeCore` separation where channel rules, SemVer pre-release comparison, feed decoding, and bilingual release-note parsing are pure Swift and exhaustively unit-tested offline in `MarkodeCoreTests`; relies directly on Apple's Developer ID + notarization trust root (`SecStaticCode` + `spctl`) plus SHA-256 digest verification; consistent operational scripts and feed conventions across the Oort app family.
+2. **Zero-dependency native Swift updater (`AppUpdateKit`, aligned with Tivano and Token Taken)**
+   - *Pros*: Zero external dependencies; clean `Markode (App) → AppUpdateKit` separation where channel rules, SemVer pre-release comparison, feed decoding, bilingual release-note parsing, checking, and fail-closed DMG installation live in the locally synced `Packages/AppUpdateKit` package (covered by offline tests in `MarkodeCoreTests` and shared test vectors); relies directly on Apple's Developer ID + notarization trust root (`SecStaticCode` + `spctl`) plus SHA-256 digest verification; consistent operational scripts and feed conventions across the app family.
    - *Cons*: Ships full DMGs rather than binary deltas (minor impact given Markode's small binary footprint) and owns the mount/verify/replace handoff code directly.
    - *Verdict*: **Chosen**.
 
@@ -42,10 +42,10 @@ Both sibling Oort apps—Tivano and Token Taken—already run a zero-dependency 
 
 ## Decision
 
-1. **Adopt a zero-dependency native Swift updater layered across `MarkodeCore` and `Markode`**:
-   - **`Packages/MarkodeCore/Sources/MarkodeCore/Updates/`**: Pure Swift 6 logic (`UpdateFeed.swift`, `ReleaseNotesDigest.swift`) with no UI or system-security framework imports. Defines the `Stable`, `Preview`, and `Beta` channels, SemVer + pre-release parsing and ordering, cumulative channel filtering, static `updates.json` and GitHub Releases JSON decoding, and bilingual (`English` / `简体中文`) release-note digestion. All parsing and channel-selection logic is covered by offline Swift Testing tests (`UpdateFeedTests.swift`, `ReleaseNotesDigestTests.swift`).
-   - **`Markode/Updates/`**: App-layer orchestration (`UpdateChecker.swift`, `AppUpdater.swift`, `UpdateChannel+Display.swift`) handling read-only network requests, DMG download, fail-closed verification, atomic replacement handoff, and localized UI labels.
-   - **Release-only gating**: Self-update checks and installation are active only in Developer ID-signed Release builds. Debug, ad-hoc, or unsigned development builds never attempt self-replacement.
+1. **Adopt a zero-dependency native Swift updater via `Packages/AppUpdateKit` and `Markode/Updates`**:
+   - **`Packages/AppUpdateKit/`**: Locally synced Swift 6 package (`UpdateConfiguration.swift`, `UpdateFeed.swift`, `ReleaseNotesDigest.swift`, `UpdateChecker.swift`, `AppUpdater.swift`, `UpdateDownloader.swift`, `AppBundleInstaller.swift`) and Python stdlib release CLI (`CLI/update_kit.py`), free of app-specific UI strings (see [Packages/AppUpdateKit/README.md](../../Packages/AppUpdateKit/README.md)). Defines the `Stable`, `Preview`, and `Beta` channels, SemVer + pre-release parsing and ordering, cumulative channel filtering, static `updates.json` and GitHub Releases JSON decoding, bilingual (`English` / `简体中文`) release-note digestion, concurrent source checking, and fail-closed DMG download, verification, and atomic replacement. Feed and release-note behavior is verified offline in `MarkodeCoreTests` (`UpdateFeedTests.swift`, `ReleaseNotesDigestTests.swift`).
+   - **`Markode/Updates/`**: App-layer configuration and localized copy (`MarkodeUpdates.swift`, `UpdateChannel+Display.swift`), wiring Markode's feed URLs, signing requirements, developer-tools installer probe, and localized status/error labels.
+   - **Release-only gating, no developer-tools dependency**: Update checks and installation run only in Developer ID-signed Release builds (Debug, ad-hoc, or unsigned builds never self-replace). Installation runs through `/bin/sh` and programs that ship with macOS (`AppUpdateKit` v0.1.3 or later), so it works on Macs without Xcode or the command line tools.
 
 2. **Share the single bundle identifier `dev.tivano.Markode` across three cumulative channels**:
    - All `Stable`, `Preview`, and `Beta` artifacts build with `PRODUCT_BUNDLE_IDENTIFIER = dev.tivano.Markode`, `DEVELOPMENT_TEAM = 5WF7HRPLRX`, `CODE_SIGN_IDENTITY = "Developer ID Application"`, and Hardened Runtime enabled.
@@ -60,9 +60,10 @@ Both sibling Oort apps—Tivano and Token Taken—already run a zero-dependency 
    - Every build writes the exact semantic release tag (for example `0.2.0`, `0.2.0-preview.1`, or `0.2.0-beta.2`) to `MarkodeReleaseVersion` in `Markode/Resources/Info.plist`.
    - `UpdateChecker` reads `MarkodeReleaseVersion` first (falling back to `CFBundleShortVersionString` if absent) so pre-release precedence (`0.2.0-beta.1 < 0.2.0-preview.1 < 0.2.0`) and same-base upgrades from pre-release to Stable compare deterministically. Concrete version bump criteria, monotonic build rules, and release guards are specified in [ADR 0005](0005-versioning-and-release-guards.md).
 
-4. **Resolve updates via multi-source feeds and enforce a fail-closed verification chain**:
-   - **Stable channel**: Queries redundant static `updates.json` mirrors in order—`elijah.ac.cn`, `gh-pages` (`elijah7x.github.io`), and `raw.githubusercontent.com`—falling back to the GitHub Releases API (`elijah7x/markode`) if static mirrors are unreachable. Static `updates.json` publishes `Stable` releases only, keeping Stable updates fast and resilient without relying on GitHub API rate limits.
-   - **Preview and Beta channels**: Query the GitHub Releases API (`elijah7x/markode`) directly (including pre-releases) and pick the highest eligible release for the user's cumulative channel that carries a matching DMG asset and SHA-256 checksum.
+4. **Resolve updates via concurrent multi-source feeds and enforce a fail-closed verification chain**:
+   - **Concurrent source fetch**: Every update check queries four HTTPS endpoints at the same time in an ephemeral session—the three static `updates.json` mirrors (`elijah.ac.cn`, `elijah7x.github.io`, and `raw.githubusercontent.com`) plus the GitHub Releases API (`elijah7x/markode`)—and evaluates the responses locally:
+     - **Stable channel**: Accepts eligible `Stable` releases from the static `updates.json` mirrors and GitHub Releases (merging download mirrors when SHA-256 and file size match, and staying resilient even if the GitHub API is rate-limited). Static `updates.json` publishes `Stable` releases only.
+     - **Preview and Beta channels**: Select the highest eligible release for the user's cumulative channel across GitHub Releases (including pre-releases) and static `Stable` feeds that carries a matching DMG asset and SHA-256 checksum.
    - **Fail-closed verification and atomic replacement** (`AppUpdater`): Before touching the installed app bundle, the updater executes every step below and aborts cleanly—leaving the running app untouched—on any error:
      1. **SHA-256 verification**: Download the release DMG over HTTPS to a temporary staging directory and verify its SHA-256 digest against the expected checksum from the manifest/release metadata.
      2. **Mount and bundle inspection**: Attach the DMG read-only (`nobrowse`) and locate `Markode.app`, verifying expected bundle identifier (`dev.tivano.Markode`) and version metadata.
@@ -72,7 +73,7 @@ Both sibling Oort apps—Tivano and Token Taken—already run a zero-dependency 
 
 5. **Enforce strict privacy invariants**:
    - **Zero telemetry**: Markode collects no analytics, crash pings, install counts, or device/machine identifiers.
-   - **Local-only channel preference**: The chosen update channel (`Stable` / `Preview` / `Beta`) is stored locally in user defaults and is never sent in query strings, custom HTTP headers, or request bodies; all update requests are anonymous, read-only `GET` requests to public manifests/releases.
+   - **Local-only channel preference**: The chosen update channel (`Stable` / `Preview` / `Beta`) is stored locally in user defaults and is never sent in query strings, custom HTTP headers, or request bodies; all four update endpoints are queried identically via anonymous, read-only `GET` requests that expose only standard HTTPS request metadata (client IP address and `User-Agent: Markode/<version>`; see [PRIVACY.md](../../PRIVACY.md)).
    - **Capture data never leaves the machine**: Frozen display frames, close-up crops, `pool.json`, and exported bundles remain strictly local under `~/Library/Application Support/Markode/` and are never read by or exposed to the update subsystem.
 
 6. **Standardize the multi-channel notarized DMG build and release script matrix**:

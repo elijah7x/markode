@@ -17,20 +17,44 @@ enum Theme {
 
     private nonisolated static func adaptiveNSColor(
         light: (CGFloat, CGFloat, CGFloat, CGFloat),
-        dark: (CGFloat, CGFloat, CGFloat, CGFloat)
+        dark: (CGFloat, CGFloat, CGFloat, CGFloat),
+        highContrastLight: (CGFloat, CGFloat, CGFloat, CGFloat)? = nil,
+        highContrastDark: (CGFloat, CGFloat, CGFloat, CGFloat)? = nil
     ) -> NSColor {
         NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let rgba = isDark ? dark : light
+            let match = appearance.bestMatch(from: [
+                .aqua,
+                .darkAqua,
+                .accessibilityHighContrastAqua,
+                .accessibilityHighContrastDarkAqua,
+            ])
+            let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+            let isHighContrast = match == .accessibilityHighContrastAqua
+                || match == .accessibilityHighContrastDarkAqua
+            let rgba: (CGFloat, CGFloat, CGFloat, CGFloat)
+            if isHighContrast {
+                rgba = isDark ? (highContrastDark ?? dark) : (highContrastLight ?? light)
+            } else {
+                rgba = isDark ? dark : light
+            }
             return NSColor(srgbRed: rgba.0, green: rgba.1, blue: rgba.2, alpha: rgba.3)
         }
     }
 
     private nonisolated static func adaptive(
         light: (CGFloat, CGFloat, CGFloat, CGFloat),
-        dark: (CGFloat, CGFloat, CGFloat, CGFloat)
+        dark: (CGFloat, CGFloat, CGFloat, CGFloat),
+        highContrastLight: (CGFloat, CGFloat, CGFloat, CGFloat)? = nil,
+        highContrastDark: (CGFloat, CGFloat, CGFloat, CGFloat)? = nil
     ) -> Color {
-        Color(nsColor: adaptiveNSColor(light: light, dark: dark))
+        Color(
+            nsColor: adaptiveNSColor(
+                light: light,
+                dark: dark,
+                highContrastLight: highContrastLight,
+                highContrastDark: highContrastDark
+            )
+        )
     }
 
     // MARK: - Surfaces
@@ -70,18 +94,22 @@ enum Theme {
     )
     static let hairline = adaptive(
         light: rgba(0x131D2B, alpha: 0.075),
-        dark: rgba(0xFFFFFF, alpha: 0.085)
+        dark: rgba(0xFFFFFF, alpha: 0.085),
+        highContrastLight: rgba(0x131D2B, alpha: 0.24),
+        highContrastDark: rgba(0xFFFFFF, alpha: 0.28)
     )
     static let hairlineStrong = adaptive(
         light: rgba(0x131D2B, alpha: 0.15),
-        dark: rgba(0xFFFFFF, alpha: 0.16)
+        dark: rgba(0xFFFFFF, alpha: 0.16),
+        highContrastLight: rgba(0x131D2B, alpha: 0.38),
+        highContrastDark: rgba(0xFFFFFF, alpha: 0.42)
     )
 
     // MARK: - Ink
 
     static let inkPrimary = adaptive(light: rgba(0x171A20), dark: rgba(0xEFF1F5))
     static let inkSecondary = adaptive(light: rgba(0x525B6A), dark: rgba(0x9CA3B0))
-    static let inkTertiary = adaptive(light: rgba(0x768091), dark: rgba(0x6E7685))
+    static let inkTertiary = adaptive(light: rgba(0x5E6778), dark: rgba(0x8A93A3))
 
     // MARK: - Accents & Semantic
 
@@ -95,6 +123,7 @@ enum Theme {
 
     // Hover-only and explicit confirmation destructive tokens (.destructiveOnHover / .dangerConfirm).
     static let danger = adaptive(light: rgba(0xC43E34), dark: rgba(0xE2665B))
+    static let dangerConfirmFill = adaptive(light: rgba(0xC43E34), dark: rgba(0xC94137))
     static let dangerSoft = adaptive(
         light: rgba(0xC43E34, alpha: 0.11),
         dark: rgba(0xE2665B, alpha: 0.15)
@@ -358,6 +387,7 @@ struct MarkodePillButtonStyle: ButtonStyle {
         @State private var isHovering = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
         private var activeHover: Bool {
             isHovering && isEnabled
@@ -382,7 +412,7 @@ struct MarkodePillButtonStyle: ButtonStyle {
             case .destructiveOnHover:
                 activeHover ? Theme.dangerSoft : Theme.controlFill
             case .dangerConfirm:
-                Theme.danger
+                Theme.dangerConfirmFill
             }
         }
 
@@ -402,9 +432,11 @@ struct MarkodePillButtonStyle: ButtonStyle {
         private var borderColor: Color? {
             switch role {
             case .neutral:
-                Theme.hairline
+                colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline
             case .destructiveOnHover:
-                activeHover ? Theme.danger.opacity(0.3) : Theme.hairline
+                activeHover
+                    ? Theme.danger.opacity(colorSchemeContrast == .increased ? 0.5 : 0.3)
+                    : (colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline)
             case .prominent, .dangerConfirm:
                 nil
             }
@@ -421,7 +453,10 @@ struct MarkodePillButtonStyle: ButtonStyle {
                 .overlay {
                     if let borderColor {
                         Capsule(style: .continuous)
-                            .strokeBorder(borderColor, lineWidth: 0.5)
+                            .strokeBorder(
+                                borderColor,
+                                lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                            )
                     }
                 }
                 .contentShape(Capsule(style: .continuous))
@@ -452,6 +487,7 @@ struct MarkodeIconButton: View {
     let size: CGFloat
     let isActive: Bool
     let help: String?
+    let accessibilityValue: String?
     let action: () -> Void
 
     init(
@@ -459,26 +495,38 @@ struct MarkodeIconButton: View {
         size: CGFloat = 28,
         isActive: Bool = false,
         help: String? = nil,
+        accessibilityValue: String? = nil,
         action: @escaping () -> Void
     ) {
         self.systemName = systemName
         self.size = size
         self.isActive = isActive
         self.help = help
+        self.accessibilityValue = accessibilityValue
         self.action = action
     }
 
     var body: some View {
-        let button = Button(action: action) {
+        let base = Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .medium))
         }
         .buttonStyle(IconCircleButtonStyle(size: size, isActive: isActive))
 
-        if let help {
-            button.help(help)
+        if let help, let accessibilityValue {
+            base
+                .help(help)
+                .accessibilityLabel(Text(help))
+                .accessibilityValue(Text(accessibilityValue))
+        } else if let help {
+            base
+                .help(help)
+                .accessibilityLabel(Text(help))
+        } else if let accessibilityValue {
+            base
+                .accessibilityValue(Text(accessibilityValue))
         } else {
-            button
+            base
         }
     }
 
@@ -497,6 +545,7 @@ struct MarkodeIconButton: View {
 
             @State private var isHovering = false
             @Environment(\.isEnabled) private var isEnabled
+            @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
             private var activeHover: Bool {
                 isHovering && isEnabled
@@ -520,10 +569,10 @@ struct MarkodeIconButton: View {
                     .frame(width: size, height: size)
                     .background(backgroundColor, in: Circle())
                     .contentShape(Circle())
-                    .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+                    .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.94 : 1.0)
                     .opacity(isEnabled ? 1.0 : 0.42)
-                    .animation(.easeOut(duration: 0.12), value: isHovering)
-                    .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
                     .onHover { hovering in
                         isHovering = hovering
                     }
@@ -542,20 +591,32 @@ struct MarkodeSwitchStyle: ToggleStyle {
     private struct SwitchBody: View {
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
         var body: some View {
             HStack(spacing: 8) {
                 configuration.label
 
                 Button {
-                    withAnimation(.snappy(duration: 0.18)) {
+                    if reduceMotion {
                         configuration.isOn.toggle()
+                    } else {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            configuration.isOn.toggle()
+                        }
                     }
                 } label: {
                     ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                         Capsule()
                             .fill(configuration.isOn ? Theme.accent : Theme.controlActive)
                             .frame(width: 38, height: 22)
+                            .overlay {
+                                if !configuration.isOn && colorSchemeContrast == .increased {
+                                    Capsule()
+                                        .strokeBorder(Theme.hairlineStrong, lineWidth: 1)
+                                }
+                            }
 
                         Circle()
                             .fill(Color.white)
@@ -564,10 +625,11 @@ struct MarkodeSwitchStyle: ToggleStyle {
                             .padding(2)
                     }
                     .contentShape(Capsule())
-                    .animation(.snappy(duration: 0.18), value: configuration.isOn)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: configuration.isOn)
                 }
                 .buttonStyle(.plain)
                 .opacity(isEnabled ? 1.0 : 0.42)
+                .accessibilityValue(configuration.isOn ? Text("On") : Text("Off"))
             }
         }
     }
@@ -630,7 +692,10 @@ struct MarkodeSegmentedControl<Option: Hashable, Label: View>: View {
         .overlay {
             if showsRailBorder {
                 Capsule(style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .strokeBorder(
+                        colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
                     .allowsHitTesting(false)
             }
         }
@@ -665,7 +730,10 @@ struct MarkodeSegmentedControl<Option: Hashable, Label: View>: View {
                             .fill(Theme.traySurface)
                             .overlay {
                                 Capsule(style: .continuous)
-                                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                                    .strokeBorder(
+                                        colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                                    )
                             }
                             .matchedGeometryEffect(id: "markodeActiveSegment", in: segmentNamespace)
                     }
@@ -760,7 +828,10 @@ struct MarkodeCard<Content: View>: View {
         .overlay {
             if showsBorder {
                 shape
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .strokeBorder(
+                        colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
                     .allowsHitTesting(false)
             }
         }
@@ -772,6 +843,8 @@ struct MarkodeRow<Trailing: View>: View {
     let subtitle: LocalizedStringKey?
     let showDivider: Bool
     let trailing: Trailing
+
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     init(
         _ title: LocalizedStringKey,
@@ -811,8 +884,8 @@ struct MarkodeRow<Trailing: View>: View {
         .overlay(alignment: .bottom) {
             if showDivider {
                 Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 0.5)
+                    .fill(colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline)
+                    .frame(height: colorSchemeContrast == .increased ? 1 : 0.5)
                     .padding(.leading, 16)
             }
         }
@@ -828,6 +901,8 @@ struct MarkodeMenuPicker<Option: Hashable>: View {
 
     @State private var isHovering = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     init(
         selection: Binding<Option>,
@@ -871,7 +946,10 @@ struct MarkodeMenuPicker<Option: Hashable>: View {
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .strokeBorder(
+                        colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
             )
             .contentShape(Capsule())
         }
@@ -880,7 +958,7 @@ struct MarkodeMenuPicker<Option: Hashable>: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .opacity(isEnabled ? 1.0 : 0.42)
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
         .onHover { hovering in
             isHovering = hovering
         }

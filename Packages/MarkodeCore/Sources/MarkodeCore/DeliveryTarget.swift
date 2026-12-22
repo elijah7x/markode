@@ -1,187 +1,89 @@
 import Foundation
 
-/// How Markode delivers a draft into a non-Tivano target application.
-public enum AgentPasteMode: String, Codable, Hashable, Sendable, CaseIterable {
-    case richDraft
-    case terminalText
-}
-
-/// Curated metadata for a known agent or terminal application.
 public struct KnownAgent: Hashable, Sendable {
     public let bundleID: String
     public let displayName: String
-    public let pasteMode: AgentPasteMode
-    public let isTerminal: Bool
 
-    public init(
-        bundleID: String,
-        displayName: String,
-        pasteMode: AgentPasteMode,
-        isTerminal: Bool
-    ) {
+    public init(bundleID: String, displayName: String) {
         self.bundleID = bundleID
         self.displayName = displayName
-        self.pasteMode = pasteMode
-        self.isTerminal = isTerminal
     }
 }
 
-/// Curated catalog of known coding agents, chat apps, and terminals.
 public enum AgentCatalog {
-    /// Known agents in priority order: GUI rich-draft apps first, then terminals.
+    /// Known agents in priority order.
     public static let all: [KnownAgent] = [
-        // GUI richDraft targets
         KnownAgent(
             bundleID: "com.todesktop.230313mzl4w4u92",
-            displayName: "Cursor",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Cursor"
         ),
         KnownAgent(
             bundleID: "com.anthropic.claudefordesktop",
-            displayName: "Claude",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Claude"
         ),
         KnownAgent(
             bundleID: "com.openai.codex",
-            displayName: "ChatGPT",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "ChatGPT"
         ),
         KnownAgent(
             bundleID: "com.openai.chat",
-            displayName: "ChatGPT",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "ChatGPT"
         ),
         KnownAgent(
             bundleID: "com.google.antigravity",
-            displayName: "Antigravity",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Antigravity"
         ),
         KnownAgent(
             bundleID: "com.google.Antigravity",
-            displayName: "Antigravity",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Antigravity"
         ),
         KnownAgent(
             bundleID: "com.exafunction.windsurf",
-            displayName: "Windsurf",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Windsurf"
         ),
         KnownAgent(
             bundleID: "dev.zed.Zed",
-            displayName: "Zed",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Zed"
         ),
         KnownAgent(
             bundleID: "dev.zed.Zed-Preview",
-            displayName: "Zed Preview",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Zed Preview"
         ),
         KnownAgent(
             bundleID: "com.microsoft.VSCode",
-            displayName: "Visual Studio Code",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Visual Studio Code"
         ),
         KnownAgent(
             bundleID: "com.microsoft.VSCodeInsiders",
-            displayName: "Visual Studio Code Insiders",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Visual Studio Code Insiders"
         ),
         KnownAgent(
             bundleID: "com.trae.app",
-            displayName: "Trae",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Trae"
         ),
         KnownAgent(
             bundleID: "cn.trae.app",
-            displayName: "Trae",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "Trae"
         ),
         KnownAgent(
             bundleID: "dev.zcode.app",
-            displayName: "ZCode",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "ZCode"
         ),
         KnownAgent(
             bundleID: "ai.opencode.desktop",
-            displayName: "OpenCode",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "OpenCode"
         ),
         KnownAgent(
             bundleID: "sh.opencode.desktop",
-            displayName: "OpenCode",
-            pasteMode: .richDraft,
-            isTerminal: false
+            displayName: "OpenCode"
         ),
-        // Terminal text targets
-        KnownAgent(
-            bundleID: "com.superlogical.rex",
-            displayName: "Rex",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "com.mitchellh.ghostty",
-            displayName: "Ghostty",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "com.googlecode.iterm2",
-            displayName: "iTerm2",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "com.apple.Terminal",
-            displayName: "Terminal",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "dev.warp.Warp-Stable",
-            displayName: "Warp",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "dev.warp.Warp",
-            displayName: "Warp",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "com.github.wez.wezterm",
-            displayName: "WezTerm",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "net.kovidgoyal.kitty",
-            displayName: "Kitty",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
-        KnownAgent(
-            bundleID: "org.alacritty",
-            displayName: "Alacritty",
-            pasteMode: .terminalText,
-            isTerminal: true
-        ),
+    ]
+
+    private static let terminalBundleIDs: Set<String> = [
+        "com.superlogical.rex", "com.mitchellh.ghostty", "com.googlecode.iterm2",
+        "com.apple.terminal", "dev.warp.warp-stable", "dev.warp.warp",
+        "com.github.wez.wezterm", "net.kovidgoyal.kitty", "org.alacritty",
+        "co.zeit.hyper", "is.tabby", "org.tabby", "org.tabby-terminal",
     ]
 
     private static let tivanoBundleIDs: Set<String> = [
@@ -205,8 +107,8 @@ public enum AgentCatalog {
         return all.first { $0.bundleID.lowercased() == normalized }
     }
 
-    public static func defaultPasteMode(forBundleID bundleID: String) -> AgentPasteMode {
-        match(bundleID: bundleID)?.pasteMode ?? .richDraft
+    public static func isTerminal(bundleID: String) -> Bool {
+        terminalBundleIDs.contains(bundleID.lowercased())
     }
 
     public static func isTivano(bundleID: String) -> Bool {
@@ -214,14 +116,14 @@ public enum AgentCatalog {
     }
 
     public static func isExcluded(bundleID: String) -> Bool {
-        excludedBundleIDs.contains(bundleID.lowercased())
+        isTerminal(bundleID: bundleID) || excludedBundleIDs.contains(bundleID.lowercased())
     }
 }
 
 /// Destination for a Markode delivery: Tivano's native draft channel or another macOS app.
 public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
     case tivano
-    case application(bundleID: String, displayName: String, pasteMode: AgentPasteMode)
+    case application(bundleID: String, displayName: String)
 
     private enum Kind: String, Codable {
         case tivano
@@ -232,7 +134,6 @@ public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
         case kind
         case bundleID
         case displayName
-        case pasteMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -244,8 +145,12 @@ public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
         case .application:
             let bundleID = try container.decode(String.self, forKey: .bundleID)
             let displayName = try container.decode(String.self, forKey: .displayName)
-            let pasteMode = try container.decode(AgentPasteMode.self, forKey: .pasteMode)
-            self = .application(bundleID: bundleID, displayName: displayName, pasteMode: pasteMode)
+            guard !AgentCatalog.isTerminal(bundleID: bundleID) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .bundleID, in: container, debugDescription: "Unsupported delivery target"
+                )
+            }
+            self = .application(bundleID: bundleID, displayName: displayName)
         }
     }
 
@@ -254,11 +159,10 @@ public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
         switch self {
         case .tivano:
             try container.encode(Kind.tivano, forKey: .kind)
-        case let .application(bundleID, displayName, pasteMode):
+        case let .application(bundleID, displayName):
             try container.encode(Kind.application, forKey: .kind)
             try container.encode(bundleID, forKey: .bundleID)
             try container.encode(displayName, forKey: .displayName)
-            try container.encode(pasteMode, forKey: .pasteMode)
         }
     }
 
@@ -266,7 +170,7 @@ public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
         switch self {
         case .tivano:
             "tivano"
-        case let .application(bundleID, _, _):
+        case let .application(bundleID, _):
             bundleID.lowercased()
         }
     }
@@ -284,7 +188,7 @@ public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
         switch self {
         case .tivano:
             "Tivano"
-        case let .application(_, displayName, _):
+        case let .application(_, displayName):
             displayName
         }
     }
@@ -293,17 +197,8 @@ public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
         switch self {
         case .tivano:
             nil
-        case let .application(bundleID, _, _):
+        case let .application(bundleID, _):
             bundleID
-        }
-    }
-
-    public var pasteMode: AgentPasteMode? {
-        switch self {
-        case .tivano:
-            nil
-        case let .application(_, _, pasteMode):
-            pasteMode
         }
     }
 
@@ -311,19 +206,7 @@ public enum DeliveryTarget: Codable, Hashable, Identifiable, Sendable {
         !isTivano
     }
 
-    public var attachmentBudget: Int {
-        switch self {
-        case .tivano:
-            8
-        case let .application(_, _, pasteMode):
-            switch pasteMode {
-            case .richDraft:
-                8
-            case .terminalText:
-                0
-            }
-        }
-    }
+    public var attachmentBudget: Int { 8 }
 }
 
 /// Normalized front-window context shown to confirm where a pasted draft will land.

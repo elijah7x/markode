@@ -5,6 +5,7 @@
 # Artifacts are written outside the repository under:
 #   ../local-packages/markode/<releaseVersion>-<build>/   (DerivedData, DMG staging, dSYMs, notes, Stable updates.json)
 #   ../local-packages/Markode-<releaseVersion>-<build>.dmg
+#   ../local-packages/Markode-<releaseVersion>-<build>.dmg.json
 #
 # Usage:
 #   [MARKODE_RELEASE_VERSION=<ver>] scripts/release.sh --check-only [--release-version <ver>]
@@ -34,7 +35,7 @@ Environment:
   MARKODE_RELEASE_VERSION  Release version override when --release-version is omitted.
   NOTARY_PROFILE           Keychain profile name for xcrun notarytool (default: Notarize).
   MARKODE_UPDATE_BASE_URL  HTTPS directory URL for Stable updates.json
-                           (default: https://elijah.ac.cn/markode/releases/v<version>-<build>).
+                           (default: https://github.com/elijah7x/markode/releases/download/v<version>).
   MARKODE_RELEASE_NOTES    Optional path to release notes Markdown file (skips CHANGELOG.md check when non-empty).
   MARKODE_ALLOW_DIRTY      Set to 1 to bypass the clean Git working tree preflight check.
   MARKODE_ARTIFACTS_ROOT   Optional absolute directory outside the repo for local-packages/.
@@ -140,7 +141,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 required_tools=(git python3)
 if [[ $check_only -eq 0 ]]; then
-    required_tools+=(xcodegen xcodebuild codesign security diskutil lipo shasum ditto)
+    required_tools+=(xcodegen xcodebuild codesign security diskutil lipo shasum ditto strip nm strings file)
     if [[ $skip_notarize -eq 0 ]]; then
         required_tools+=(xcrun spctl)
     fi
@@ -401,6 +402,64 @@ if [[ $check_only -eq 1 ]]; then
     exit 0
 fi
 
+release_commit="$(git -C "$root" rev-parse --verify "HEAD^{commit}")"
+
+write_dmg_manifest() {
+    local manifest_path="$1"
+    local dmg_path="$2"
+    local commit_sha="$3"
+    local rel_ver="$4"
+    local mkt_ver="$5"
+    local bld_num="$6"
+    local ch_name="$7"
+    local sha256_hex="$8"
+
+    python3 - "$manifest_path" "$dmg_path" "$commit_sha" "$rel_ver" "$mkt_ver" "$bld_num" "$ch_name" "$sha256_hex" <<'PY'
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+manifest_path = Path(sys.argv[1])
+dmg_path = Path(sys.argv[2])
+payload = {
+    "schema_version": 1,
+    "commit": sys.argv[3],
+    "release_version": sys.argv[4],
+    "version": sys.argv[5],
+    "build": sys.argv[6],
+    "channel": sys.argv[7],
+    "dmg": dmg_path.name,
+    "sha256": sys.argv[8],
+}
+content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+manifest_path.parent.mkdir(parents=True, exist_ok=True)
+tmp_path = None
+try:
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=str(manifest_path.parent),
+        prefix=f".{manifest_path.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as handle:
+        tmp_path = Path(handle.name)
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp_path, manifest_path)
+except Exception:
+    if tmp_path is not None:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+    raise
+PY
+}
+
 if [[ -n "${MARKODE_SIGNING_IDENTITY:-}" ]]; then
     identity="$MARKODE_SIGNING_IDENTITY"
 else
@@ -463,6 +522,7 @@ release_dir="$artifacts/local-packages/markode/$release_version-$build_number"
 derived_data="$release_dir/DerivedData"
 stage="$release_dir/DMG"
 dmg="$artifacts/local-packages/Markode-$release_version-$build_number.dmg"
+dmg_manifest="${dmg}.json"
 mkdir -p "$release_dir"
 
 echo "==> Building Markode $release_version (build $build_number, channel $channel, team $team_id)"
@@ -531,6 +591,56 @@ if [[ "$dsym_count" -eq 0 ]]; then
     exit 1
 fi
 
+# Strip debugging symbols from the main executable and any nested Mach-O, then
+# fail if nm -ap or strings still exposes /Users/ paths.
+macho_files=()
+nested_machos=()
+nested_macho_count=0
+main_macho_found=0
+scan_tmp="$(mktemp -t markode-macho-scan)"
+trap 'rm -f "$scan_tmp"' EXIT
+
+while IFS= read -r -d '' candidate; do
+    file_desc="$(file -b -- "$candidate")"
+    if [[ "$file_desc" == *Mach-O* ]]; then
+        macho_files+=("$candidate")
+        if [[ "$candidate" == "$main_executable" ]]; then
+            main_macho_found=1
+        else
+            nested_machos+=("$candidate")
+            nested_macho_count=$((nested_macho_count + 1))
+        fi
+    fi
+done < <(find "$app" -type f -print0)
+
+if [[ "$main_macho_found" -ne 1 ]]; then
+    echo "Main executable $main_executable was not identified as a Mach-O binary" >&2
+    exit 1
+fi
+
+for macho in "${macho_files[@]}"; do
+    strip -S "$macho"
+    nm -ap "$macho" > "$scan_tmp"
+    if grep -Fq "/Users/" "$scan_tmp"; then
+        echo "Refusing release: 'nm -ap' still contains '/Users/' in $macho after strip -S:" >&2
+        grep -F "/Users/" "$scan_tmp" | head -n 20 >&2 || true
+        exit 1
+    fi
+    strings "$macho" > "$scan_tmp"
+    if grep -Fq "/Users/" "$scan_tmp"; then
+        echo "Refusing release: 'strings' still contains '/Users/' in $macho after strip -S:" >&2
+        grep -F "/Users/" "$scan_tmp" | head -n 20 >&2 || true
+        exit 1
+    fi
+done
+rm -f "$scan_tmp"
+
+if [[ "$nested_macho_count" -gt 0 ]]; then
+    for nested_macho in "${nested_machos[@]}"; do
+        codesign --force --options runtime --timestamp --sign "$identity" "$nested_macho"
+    done
+fi
+
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 sign_details="$(codesign -dv --verbose=2 "$app" 2>&1)"
@@ -550,7 +660,7 @@ if [[ -f "$root/LICENSE" ]]; then
     cp "$root/LICENSE" "$stage/LICENSE"
 fi
 ln -s /Applications "$stage/Applications"
-rm -f "$dmg"
+rm -f "$dmg" "$dmg_manifest"
 diskutil image create from --format ULMO --volumeName "Markode" "$stage" "$dmg"
 
 # Sign the DMG itself so codesign --verify and spctl assess the primary signature.
@@ -558,7 +668,7 @@ codesign --force --timestamp --sign "$identity" "$dmg"
 codesign --verify --strict "$dmg"
 
 feed="$release_dir/updates.json"
-update_base_url="${cli_base_url:-${MARKODE_UPDATE_BASE_URL:-https://elijah.ac.cn/markode/releases/v$version-$build_number}}"
+update_base_url="${cli_base_url:-${MARKODE_UPDATE_BASE_URL:-https://github.com/elijah7x/markode/releases/download/v$version}}"
 feed_args=(
     --dmg "$dmg"
     --version "$version"
@@ -585,8 +695,10 @@ fi
 
 if [[ $skip_notarize -eq 1 ]]; then
     dmg_sha256="$(shasum -a 256 "$dmg" | awk '{print $1}')"
+    write_dmg_manifest "$dmg_manifest" "$dmg" "$release_commit" "$release_version" "$version" "$build_number" "$channel" "$dmg_sha256"
     echo "Note: --skip-notarize enabled; skipped notarytool and stapler. Do not publish an unnotarized DMG."
     echo "DMG SHA-256: $dmg_sha256"
+    echo "DMG manifest: $dmg_manifest"
     if [[ "$channel" == "stable" ]]; then
         feed_path="$(python3 "$root/scripts/make_update_feed.py" "${feed_args[@]}")"
         echo "Update feed (unnotarized dry-run): $feed_path"
@@ -603,6 +715,8 @@ elif [[ $wait_for_notarization -eq 1 ]]; then
     spctl --assess --type open --context context:primary-signature --ignore-cache --no-cache "$dmg"
 
     dmg_sha256="$(shasum -a 256 "$dmg" | awk '{print $1}')"
+    write_dmg_manifest "$dmg_manifest" "$dmg" "$release_commit" "$release_version" "$version" "$build_number" "$channel" "$dmg_sha256"
+    echo "DMG manifest: $dmg_manifest"
     if [[ "$channel" == "stable" ]]; then
         feed_path="$(python3 "$root/scripts/make_update_feed.py" "${feed_args[@]}")"
         echo "Update feed: $feed_path"
@@ -620,12 +734,14 @@ else
     echo "  xcrun stapler staple \"$dmg\""
     echo "  xcrun stapler validate \"$dmg\""
     echo "  spctl --assess --type open --context context:primary-signature --ignore-cache --no-cache \"$dmg\""
+    echo "  dmg_sha256=\"\$(shasum -a 256 \"$dmg\" | awk '{print \$1}')\""
+    printf '  python3 -c '\''import json, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps({"schema_version":1,"commit":sys.argv[2],"release_version":sys.argv[3],"version":sys.argv[4],"build":sys.argv[5],"channel":sys.argv[6],"dmg":pathlib.Path(sys.argv[7]).name,"sha256":sys.argv[8]}, indent=2) + "\\n", encoding="utf-8")'\'' %q %q %q %q %q %q %q "$dmg_sha256"\n' \
+        "$dmg_manifest" "$release_commit" "$release_version" "$version" "$build_number" "$channel" "$dmg"
     if [[ "$channel" == "stable" ]]; then
         printf '  python3 %q' "$root/scripts/make_update_feed.py"
         printf ' %q' "${feed_args[@]}"
         printf '\n'
     else
-        echo "  shasum -a 256 \"$dmg\""
         echo "Note: updates.json is Stable-only and is not generated for $channel releases."
         echo "Update channel: $channel"
         echo "Recommended GitHub prerelease tag: v$release_version"

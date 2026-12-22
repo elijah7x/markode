@@ -10,6 +10,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let id = Bundle.main.bundleIdentifier,
+           let existing = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: {
+               !$0.isTerminated && $0.processIdentifier != NSRunningApplication.current.processIdentifier
+           }) {
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: id)
+            existing.activate()
+            NSApp.terminate(nil)
+            return
+        }
+
         if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let iconImage = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = iconImage
@@ -39,10 +49,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.model = appModel
         appModel.start()
         appModel.openTray()
-
-        if !ScreenRecordingPermission.isGranted {
-            appModel.openSettings(section: .permissions)
-        }
     }
 
     @objc func newCapture(_ sender: Any?) {
@@ -84,7 +90,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    private var waitingForWrites = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model else { return .terminateNow }
+        if model.hasUnsavedDraft {
+            model.showUnsavedDraftWarning()
+            return .terminateCancel
+        }
+        guard !waitingForWrites else { return .terminateLater }
+        waitingForWrites = true
+        for window in sender.windows {
+            window.makeFirstResponder(nil)
+            window.endEditing(for: nil)
+        }
+        Task {
+            let flush = Task { await model.flushPendingWork() }
+            let timeout = Task {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                flush.cancel()
+            }
+            await flush.value
+            timeout.cancel()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        MarkodeUpdates.updater.installStagedOnQuit()
+        if model != nil { MarkodeUpdates.updater.installStagedOnQuit() }
     }
 }

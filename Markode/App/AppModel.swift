@@ -45,6 +45,23 @@ final class AppModel {
     @ObservationIgnored private var pendingOCR: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var inspectTask: Task<Void, Never>?
 
+    @ObservationIgnored private var targetRefresh: Task<Void, Never>?
+    @ObservationIgnored private var pendingWrites = 0
+
+    var hasUnsavedDraft: Bool { overlay?.hasUnsavedDraft == true }
+
+    func showUnsavedDraftWarning() {
+        overlay?.showUnsavedDraftWarning()
+    }
+
+    func flushPendingWork() async {
+        // Ending field editing schedules note saves on the next main actor turn.
+        await Task.yield()
+        repeat {
+            try? await Task.sleep(for: .milliseconds(20))
+        } while !Task.isCancelled && (pendingWrites > 0 || !pendingOCR.isEmpty || isSending)
+    }
+
     var permissions: PermissionCompanionController {
         PermissionCompanionController.shared
     }
@@ -58,6 +75,7 @@ final class AppModel {
     private(set) var stagedFragments: [Fragment] = []
     private(set) var deliveredFragments: [Fragment] = []
     var tivano: TivanoAvailability = .unknown
+    private(set) var isTivanoInstalled = false
     var discoveredTargets: [DiscoveredTarget] = []
     var pendingDelivery: PendingDelivery? = nil
     var notice: Notice?
@@ -142,10 +160,15 @@ final class AppModel {
         tray = TrayController(model: self)
         overlay = OverlayController(model: self)
         applyEntryPreferences()
-        TextRecognizer.warmUp()
         Task {
             await reload()
             await applyRetention()
+            if store.didRecoverFromCorruption {
+                notice = Notice(
+                    text: String(localized: "The library was damaged. Your old images were kept in the data folder."),
+                    isError: true
+                )
+            }
         }
         // A menu-bar app can run for weeks without a delivery, so retention also runs hourly.
         retentionLoop = Task { [weak self] in
@@ -218,6 +241,7 @@ final class AppModel {
             do {
                 let frame = try await ScreenCapturer.freezeDisplayUnderMouse()
                 overlay?.present(frame)
+                TextRecognizer.warmUp()
             } catch {
                 isMarking = false
                 if preferences.floatingButtonEnabled {
@@ -234,6 +258,8 @@ final class AppModel {
         note: String,
         annotations: [FragmentAnnotation] = []
     ) async throws -> Fragment {
+        pendingWrites += 1
+        defer { pendingWrites -= 1 }
         let window = frame.session.window(containing: rect)
         let container = window?.frame ?? PixelRect(size: frame.session.frameSize)
         let region = RegionHint.locate(rect, in: container)
@@ -298,6 +324,8 @@ final class AppModel {
     }
 
     func updateNote(_ id: UUID, note: String) async {
+        pendingWrites += 1
+        defer { pendingWrites -= 1 }
         do {
             try await store.updateNote(id, note: note)
             await reload()
@@ -391,8 +419,25 @@ final class AppModel {
     }
 
     func refreshTargets() async {
-        await refreshTivano()
-        discoveredTargets = TargetInspector.discoverRunningTargets(tivanoStatus: tivano)
+        if let targetRefresh {
+            await targetRefresh.value
+            return
+        }
+        let task = Task {
+            defer { targetRefresh = nil }
+            await refreshTivano()
+            isTivanoInstalled = DeliveryCoordinator.bundleIdentifiers(for: .tivano).contains {
+                NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
+            }
+            discoveredTargets = TargetInspector.discoverRunningTargets(tivanoStatus: tivano)
+            if !preferences.hasChosenDeliveryTarget {
+                let useAgent = !isTivanoInstalled && !discoveredTargets.contains { $0.target.isTivano && $0.isRunning }
+                let agent = discoveredTargets.first { $0.isKnownAgent && !$0.target.isTivano && $0.isRunning }
+                preferences.automaticDeliveryTarget = useAgent ? (agent?.target ?? .tivano) : .tivano
+            }
+        }
+        targetRefresh = task
+        await task.value
     }
 
     func selectDeliveryTarget(_ target: DeliveryTarget) {
@@ -422,6 +467,57 @@ final class AppModel {
         refreshPendingDeliveryContext()
     }
 
+    func changePendingTarget(_ target: DeliveryTarget) {
+        guard let pending = pendingDelivery, !isSending else { return }
+        selectDeliveryTarget(target)
+        beginDeliveryConfirmation(for: pending.fragmentIDs)
+    }
+
+    func copyPendingDraft() async {
+        guard let pending = pendingDelivery, !isSending else { return }
+        cancelPendingDelivery()
+        await copyDraft(pending.fragmentIDs)
+    }
+
+    func copyDraft(_ ids: [UUID]) async {
+        await manualExport(ids, reveal: false)
+    }
+
+    func revealImages(_ ids: [UUID]) async {
+        await manualExport(ids, reveal: true)
+    }
+
+    private func manualExport(_ ids: [UUID], reveal: Bool) async {
+        guard !ids.isEmpty, !isSending else { return }
+        isSending = true
+        defer {
+            isSending = false
+            // A preparation that finished during this export skipped its own cleanup.
+            if pendingDelivery == nil { AccessibilityTree.releaseAll() }
+        }
+        for id in ids { await pendingOCR[id]?.value }
+        await reload()
+        do {
+            let bundle = try await delivery.exportForManualUse(ids, snapshot: snapshot)
+            lastBundle = bundle
+            if reveal {
+                NSWorkspace.shared.activateFileViewerSelecting(bundle.imageURLs)
+            } else {
+                let copied = UniversalPaster.copyText(bundle.promptText)
+                notice = Notice(
+                    text: copied
+                        ? String(localized: "Only text and file paths were copied. Items remain staged.")
+                        : String(localized: "Couldn't copy the draft."),
+                    isError: !copied
+                )
+                if !copied { openTray() }
+            }
+        } catch {
+            notice = Notice(text: String(localized: "Couldn't prepare the images."), isError: true)
+            openTray()
+        }
+    }
+
     func refreshPendingDeliveryContext() {
         inspectTask?.cancel()
         guard var current = pendingDelivery else { return }
@@ -434,6 +530,9 @@ final class AppModel {
             if target.isTivano {
                 await self.refreshTivano()
             }
+            await TargetInspector.prepare(target)
+            // The sheet may have closed meanwhile, after its own cleanup already ran.
+            if self.pendingDelivery == nil && !self.isSending { AccessibilityTree.releaseAll() }
             guard !Task.isCancelled else { return }
             let context = await TargetInspector.inspect(
                 target: target,
@@ -452,6 +551,7 @@ final class AppModel {
         inspectTask?.cancel()
         inspectTask = nil
         pendingDelivery = nil
+        AccessibilityTree.releaseAll()
     }
 
     func confirmPendingDelivery(copyOnlyFallback: Bool = false) async {
@@ -480,7 +580,7 @@ final class AppModel {
         guard !isSending else { return }
         isSending = true
 
-        // A bundle exported before a mark's OCR lands would lack its nearby text for good.
+        // A bundle exported before a mark's OCR lands would lack its recognized text for good.
         for id in ids {
             await pendingOCR[id]?.value
         }
@@ -494,10 +594,7 @@ final class AppModel {
                 target: target,
                 tivanoEdition: activeTivanoEdition
             )
-            let contextChanged = !latestContext.isRunning
-                || latestContext.windowTitle != confirmedContext.windowTitle
-                || latestContext.conversationTitle != confirmedContext.conversationTitle
-            if contextChanged {
+            if !latestContext.showsSameTarget(as: confirmedContext) {
                 isSending = false
                 if var updatedPending = pendingTemplate {
                     updatedPending.context = latestContext
@@ -508,6 +605,7 @@ final class AppModel {
                     text: String(localized: "Active window in \(target.displayName) changed. Please review and confirm again."),
                     isError: true
                 )
+                openTray()
                 return
             }
         }
@@ -516,12 +614,15 @@ final class AppModel {
             ids,
             snapshot: snapshot,
             to: target,
-            copyOnlyFallback: copyOnlyFallback
+            copyOnlyFallback: copyOnlyFallback,
+            confirmedContext: confirmedContext
         )
         notice = outcome.notice
+        if outcome.notice.isError && !outcome.keepsTargetInFront { openTray() }
         if let bundle = outcome.bundle {
             lastBundle = bundle
         }
+        AccessibilityTree.releaseAll()
         await reload()
         await refreshTargets()
         isSending = false

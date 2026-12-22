@@ -118,17 +118,17 @@ public enum PromptComposer {
         switch language {
         case .zhHans:
             if k > 0 {
-                lines.append("附图 \(k) 张；每张图的内容、窗口与位置、附近文字和全部图片路径见：`\(path)`")
+                lines.append("附图 \(k) 张；每张图的内容、窗口与位置、框内文字和全部图片路径见：`\(path)`")
             } else {
-                lines.append("截图未附上；窗口与位置、附近文字和全部图片路径见：`\(path)`")
+                lines.append("截图未附上；窗口与位置、框内文字和全部图片路径见：`\(path)`")
             }
         case .en:
             if k == 0 {
-                lines.append("Screenshots aren't attached. Windows, positions, nearby text and all image paths: `\(path)`")
+                lines.append("Screenshots aren't attached. Windows, positions, text in the marked area and all image paths: `\(path)`")
             } else if k == 1 {
-                lines.append("1 image attached. What it shows, windows, positions, nearby text and all image paths: `\(path)`")
+                lines.append("1 image attached. What it shows, windows, positions, text in the marked area and all image paths: `\(path)`")
             } else {
-                lines.append("\(k) images attached. What each shows, windows, positions, nearby text and all image paths: `\(path)`")
+                lines.append("\(k) images attached. What each shows, windows, positions, text in the marked area and all image paths: `\(path)`")
             }
         }
 
@@ -144,16 +144,25 @@ public enum PromptComposer {
         return itemBlock(item: item, session: session, language: language).joined(separator: "\n")
     }
 
+    private static func sanitized(_ text: String) -> String {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        var result = ""
+        for scalar in normalized.unicodeScalars {
+            if scalar != "\n" && scalar.properties.generalCategory == .control {
+                result.append(" ")
+            } else {
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
+    }
+
     private static func formatDraftNote(
         _ rawNote: String,
         itemNumber: Int,
         language: PromptLanguage
     ) -> String {
-        let normalized = rawNote
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-
-        var rawLines = normalized
+        var rawLines = sanitized(rawNote)
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> String in
                 var s = String(line)
@@ -184,16 +193,7 @@ public enum PromptComposer {
         }
 
         let nonEmpty = rawLines.filter { !$0.isEmpty }
-        let allLeadingSpaces = nonEmpty.allSatisfy { $0.first != "\t" }
-        let allLeadingTabs = nonEmpty.allSatisfy { $0.first != " " }
-        let commonDrop: Int
-        if allLeadingSpaces {
-            commonDrop = nonEmpty.map { $0.prefix { $0 == " " }.count }.min() ?? 0
-        } else if allLeadingTabs {
-            commonDrop = nonEmpty.map { $0.prefix { $0 == "\t" }.count }.min() ?? 0
-        } else {
-            commonDrop = 0
-        }
+        let commonDrop = nonEmpty.map { $0.prefix { $0 == " " }.count }.min() ?? 0
 
         let continuationIndent = String(repeating: " ", count: prefix.count)
         return rawLines.enumerated().map { index, line in
@@ -238,7 +238,7 @@ public enum PromptComposer {
         let app = appDisplayName(for: fragment, session: session, language: language)
 
         let titleSegment: String
-        if let rawTitle = fragment.window?.title, !rawTitle.isEmpty {
+        if let rawTitle = (fragment.window?.title).map(sanitized), !rawTitle.isEmpty {
             titleSegment = language == .zhHans ? "「\(rawTitle)」" : " — “\(rawTitle)”"
         } else {
             titleSegment = ""
@@ -260,17 +260,17 @@ public enum PromptComposer {
 
         var lines: [String] = ["#\(item.number) \(app)\(titleSegment)\(regionSegment)"]
 
-        let nearby = Array(fragment.nearbyText.prefix(4))
+        let nearby = fragment.nearbyText.prefix(4).map(sanitized)
         if !nearby.isEmpty {
             switch language {
             case .zhHans:
-                lines.append("附近文字：\(nearby.joined(separator: "｜"))")
+                lines.append("框内文字：\(nearby.joined(separator: "｜"))")
             case .en:
-                lines.append("Nearby text: \(nearby.joined(separator: " | "))")
+                lines.append("Text in the marked area: \(nearby.joined(separator: " | "))")
             }
         }
 
-        let trimmedNote = fragment.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNote = sanitized(fragment.note).trimmingCharacters(in: .whitespacesAndNewlines)
         switch language {
         case .zhHans:
             let noteText = trimmedNote.isEmpty ? "（未填写备注）" : trimmedNote

@@ -11,11 +11,11 @@ enum WindowSnapshot {
         if app.processIdentifier == ourPID || app.bundleIdentifier == Bundle.main.bundleIdentifier {
             return nil
         }
-        let name = app.localizedName ?? app.bundleIdentifier ?? "App"
+        let name = app.localizedName ?? app.bundleIdentifier ?? String(localized: "Unknown app")
         return AppContext(name: name, bundleID: app.bundleIdentifier)
     }
 
-    static func windows(on displayID: CGDirectDisplayID, scale: Double) -> [WindowContext] {
+    nonisolated static func windows(on displayID: CGDirectDisplayID, scale: Double) -> [WindowContext] {
         let displayBounds = CGDisplayBounds(displayID)
         guard let entries = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
@@ -82,7 +82,9 @@ enum WindowSnapshot {
 
             let ownerName = (entry[kCGWindowOwnerName as String] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let appName = (ownerName?.isEmpty == false ? ownerName : nil) ?? fallbackName ?? "App"
+            let appName = (ownerName?.isEmpty == false ? ownerName : nil)
+                ?? fallbackName
+                ?? String(localized: "Unknown app")
 
             let rawTitle = (entry[kCGWindowName as String] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)

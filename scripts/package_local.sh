@@ -48,9 +48,9 @@ done
 
 cd "${0:A:h:h}"
 
-app=Markode
+app="Markode"
 dest="/Applications/$app.app"
-derived=build.noindex/release
+derived="build.noindex/release"
 product="$derived/Build/Products/Release/$app.app"
 
 if pgrep -f "/$app.app/Contents/MacOS/$app\$" >/dev/null; then
@@ -59,7 +59,7 @@ if pgrep -f "/$app.app/Contents/MacOS/$app\$" >/dev/null; then
 fi
 
 resolved_override="${cli_release_version:-${MARKODE_RELEASE_VERSION:-}}"
-version_meta="$(python3 - project.yml "$resolved_override" <<'PY'
+version_meta="$(python3 - "project.yml" "$resolved_override" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -119,7 +119,7 @@ xcodegen generate --quiet
 
 echo "==> xcodebuild (Markode Release: $release_version, build $build_number, channel $channel)"
 xcodebuild \
-  -project Markode.xcodeproj \
+  -project "Markode.xcodeproj" \
   -scheme Markode \
   -configuration Release \
   -derivedDataPath "$derived" \
@@ -146,9 +146,158 @@ if [[ "$product_build" != "$build_number" ]]; then
   exit 1
 fi
 
+echo "==> verify Xcode build signature and capture signing metadata"
+codesign --verify --strict --deep "$product"
+details="$(codesign -dv --verbose=2 "$product" 2>&1)"
+print -r -- "$details" | grep -q '^Authority=Developer ID Application:' || {
+  echo "Not signed with a Developer ID Application identity." >&2
+  exit 1
+}
+print -r -- "$details" | grep -q 'flags=.*runtime' || {
+  echo "Hardened runtime is not enabled." >&2
+  exit 1
+}
+
+sign_tmp="$(mktemp -d -t markode-package-sign)"
+trap 'rm -rf "$sign_tmp"' EXIT
+
+codesign -d --extract-certificates="$sign_tmp/cert" "$product" 2>/dev/null
+if [[ ! -s "$sign_tmp/cert0" ]]; then
+  echo "Could not extract signing certificate from $product." >&2
+  exit 1
+fi
+identity="$(shasum -a 1 "$sign_tmp/cert0" | awk '{print toupper($1)}')"
+
+extract_codesign_flags() {
+  local target_path="$1"
+  local target_details
+  target_details="$(codesign -dv --verbose=2 "$target_path" 2>&1 || true)"
+  python3 - "$target_details" <<'PY'
+import re
+import sys
+
+details = sys.argv[1]
+valid_options = {
+    "host",
+    "hard",
+    "kill",
+    "expires",
+    "library",
+    "runtime",
+    "restrict",
+    "enforcement",
+}
+options = []
+match = re.search(r"flags=0x[0-9a-fA-F]+\(([^)]*)\)", details)
+if match:
+    for item in match.group(1).split(","):
+        opt = item.strip()
+        if opt in valid_options and opt not in options:
+            options.append(opt)
+if "runtime" not in options:
+    options.append("runtime")
+
+has_timestamp = any(
+    line.startswith("Timestamp=") for line in details.splitlines()
+)
+print(",".join(options) + "\t" + ("timestamp" if has_timestamp else "none"))
+PY
+}
+
+main_executable="$product/Contents/MacOS/$app"
+if [[ ! -f "$main_executable" ]]; then
+  echo "Missing main executable: $main_executable" >&2
+  exit 1
+fi
+
+macho_files=()
+nested_machos=()
+main_macho_found=0
+while IFS= read -r -d '' candidate; do
+  file_desc="$(file -b -- "$candidate")"
+  if [[ "$file_desc" == *Mach-O* ]]; then
+    macho_files+=("$candidate")
+    if [[ "$candidate" == "$main_executable" ]]; then
+      main_macho_found=1
+    else
+      nested_machos+=("$candidate")
+    fi
+  fi
+done < <(find "$product" -type f -print0)
+
+if (( main_macho_found != 1 )); then
+  echo "Main executable $main_executable was not identified as a Mach-O binary." >&2
+  exit 1
+fi
+
+app_entitlements="$sign_tmp/app-entitlements.plist"
+codesign -d --entitlements "$app_entitlements" --xml "$product" 2>/dev/null || true
+IFS=$'\t' read -r app_sign_options app_timestamp_mode <<< "$(extract_codesign_flags "$product")"
+
+nested_options=()
+nested_timestamps=()
+nested_entitlements=()
+nested_index=0
+for nested_macho in "${nested_machos[@]}"; do
+  nested_index=$((nested_index + 1))
+  nested_ent="$sign_tmp/nested-$nested_index-entitlements.plist"
+  codesign -d --entitlements "$nested_ent" --xml "$nested_macho" 2>/dev/null || true
+  IFS=$'\t' read -r n_opts n_ts <<< "$(extract_codesign_flags "$nested_macho")"
+  nested_options+=("$n_opts")
+  nested_timestamps+=("$n_ts")
+  nested_entitlements+=("$nested_ent")
+done
+
+echo "==> strip debugging symbols and check for /Users/ leaks"
+scan_tmp="$sign_tmp/macho-scan.txt"
+for macho in "${macho_files[@]}"; do
+  strip -S "$macho"
+  nm -ap "$macho" > "$scan_tmp"
+  if grep -Fq "/Users/" "$scan_tmp"; then
+    echo "Refusing package: 'nm -ap' still contains '/Users/' in $macho after strip -S:" >&2
+    grep -F "/Users/" "$scan_tmp" | head -n 20 >&2 || true
+    exit 1
+  fi
+  strings "$macho" > "$scan_tmp"
+  if grep -Fq "/Users/" "$scan_tmp"; then
+    echo "Refusing package: 'strings' still contains '/Users/' in $macho after strip -S:" >&2
+    grep -F "/Users/" "$scan_tmp" | head -n 20 >&2 || true
+    exit 1
+  fi
+done
+
+echo "==> re-sign stripped bundle"
+for (( i = 1; i <= ${#nested_machos[@]}; i++ )); do
+  nested_macho="${nested_machos[i]}"
+  n_opts="${nested_options[i]}"
+  n_ts="${nested_timestamps[i]}"
+  n_ent="${nested_entitlements[i]}"
+  sign_args=(--force --options "$n_opts" --sign "$identity")
+  if [[ "$n_ts" == "timestamp" ]]; then
+    sign_args+=(--timestamp)
+  else
+    sign_args+=(--timestamp=none)
+  fi
+  if [[ -s "$n_ent" ]]; then
+    sign_args+=(--entitlements "$n_ent")
+  fi
+  codesign "${sign_args[@]}" "$nested_macho"
+done
+
+app_sign_args=(--force --options "$app_sign_options" --sign "$identity")
+if [[ "$app_timestamp_mode" == "timestamp" ]]; then
+  app_sign_args+=(--timestamp)
+else
+  app_sign_args+=(--timestamp=none)
+fi
+if [[ -s "$app_entitlements" ]]; then
+  app_sign_args+=(--entitlements "$app_entitlements")
+fi
+codesign "${app_sign_args[@]}" "$product"
+
 echo "==> verify signature"
 codesign --verify --strict --deep "$product"
-details=$(codesign -dv --verbose=2 "$product" 2>&1)
+details="$(codesign -dv --verbose=2 "$product" 2>&1)"
 print -r -- "$details" | grep -q '^Authority=Developer ID Application:' || {
   echo "Not signed with a Developer ID Application identity." >&2
   exit 1

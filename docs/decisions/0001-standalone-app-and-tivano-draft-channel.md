@@ -1,6 +1,6 @@
 # 0001. Standalone macOS App and Tivano `draftAppend` Channel
 
-- **Status**: Accepted (phase 1)
+- **Status**: Accepted
 - **Date**: 2026-11-30
 
 ## Context
@@ -17,7 +17,7 @@ Two architectural questions had to be settled before writing code:
 1. **Clipboard or drag-and-drop only**
    - *Pros*: Zero changes in Tivano.
    - *Cons*: Tivano's paste handler accepts either file URLs or plain text in a single paste, never both at once, and drag-and-drop accepts only files. Delivering both images and structured notes would require two separate user gestures, while pasting text with file paths works only for agents that have local file-read tools.
-   - *Verdict*: **Kept as automatic fallback**, insufficient as the primary Tivano path.
+   - *Verdict*: **Insufficient as the primary Tivano path**; initially used as a bootstrap fallback and later replaced by explicit manual copy (**Copy Draft** / **Show Images in Finder**) and confirmed universal paste for other desktop apps (see [ADR 0006](0006-universal-paste-delivery.md)).
 
 2. **MCP server hosted by Markode**
    - *Pros*: Standard pull interface for Claude Code, Codex CLI, and Cursor; can also let an agent mark items resolved.
@@ -47,10 +47,10 @@ Two architectural questions had to be settled before writing code:
 
 1. **Ship Markode as a standalone macOS app (`dev.tivano.Markode`)** signed with `Developer ID Application` (`5WF7HRPLRX`). Markode alone owns the Screen Recording TCC grant, global shortcut, menu-bar item, and optional floating button.
 2. **Integrate with Tivano via a single narrow `draftAppend` command on Tivano Local Control v1**, specified in [docs/tivano-integration.md](../tivano-integration.md).
-3. **Deliver the "plug-and-play" UX through auto-discovery rather than a plugin runtime**: Markode automatically probes running Tivano editions (`release` → `preview` → `dev`) over the standard socket path, uses `draftAppend` when advertised, and falls back to clipboard prompt+paths until Tivano ships `draftAppend`. Later (Phase 3), Tivano's **Settings → Connections** page can display a companion card for Markode.
+3. **Deliver the "plug-and-play" UX through auto-discovery rather than a plugin runtime**: Markode automatically probes running Tivano editions (`release` → `preview` → `dev`) over the standard socket path and uses `draftAppend` when advertised. Automatic clipboard fallback on Tivano unavailability was retired in [ADR 0006](0006-universal-paste-delivery.md) in favor of explicit manual copy (**Copy Draft** / **Show Images in Finder**) so errors never silently overwrite the user's clipboard. Later (Phase 3), Tivano's **Settings → Connections** page can display a companion card for Markode.
 
 ## Consequences
 
-- **Positive**: Tivano's core stays small and avoids Screen Recording permissions; Markode can be built, tested, and used with clipboard fallback immediately before modifying Tivano; users always review text and attached images in Tivano's composer before sending.
-- **Negative / Trade-offs**: Full one-click image+text staging in Tivano waits on landing the small `draftAppend` addition in the Tivano repository; shipping two apps means maintaining stable Developer ID signing on Markode so macOS preserves Screen Recording consent across updates.
+- **Positive**: Tivano's core stays small and avoids Screen Recording permissions; users always review text and attached images in Tivano's composer before sending; Tivano ships `draftAppend` on its local socket with zero setup required.
+- **Negative / Trade-offs**: Shipping two apps means maintaining stable Developer ID signing on Markode so macOS preserves Screen Recording consent across updates.
 - **Follow-up decision (2026-11-30)**: `draftAppend` is answered without Tivano's **Local control** switch, like the agent commands, and only on the local socket, never through Remote MCP (see [Decision: Local Control Switch Gate](../tivano-integration.md#decision-local-control-switch-gate)).

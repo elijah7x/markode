@@ -4,16 +4,26 @@ import MarkodeCore
 import ScreenCaptureKit
 
 actor PNGCache {
-    private let task: Task<Data, Error>
+    private var image: SendableImage?
+    private var task: Task<Data, Error>?
 
     init(image: SendableImage) {
-        self.task = Task.detached(priority: .utility) {
-            try Self.encode(image)
-        }
+        self.image = image
     }
 
     func data() async throws -> Data {
-        try await task.value
+        if let existingTask = task {
+            return try await existingTask.value
+        }
+        guard let image else {
+            throw CaptureError.captureFailed(String(localized: "Couldn't encode the captured screen image."))
+        }
+        let encodingTask = Task.detached(priority: .utility) {
+            try Self.encode(image)
+        }
+        self.task = encodingTask
+        self.image = nil
+        return try await encodingTask.value
     }
 
     private nonisolated static func encode(_ image: SendableImage) throws -> Data {
@@ -82,20 +92,31 @@ enum ScreenCapturer {
         }
 
         let frontmost = WindowSnapshot.frontmostApp()
-        var windows = WindowSnapshot.windows(on: displayID, scale: initialScale)
 
         let targetWidth = max(1, Int((screenFrame.width * CGFloat(initialScale)).rounded()))
         let targetHeight = max(1, Int((screenFrame.height * CGFloat(initialScale)).rounded()))
         let ourPID = ProcessInfo.processInfo.processIdentifier
 
-        let capturedImage = try await Task.detached(priority: .userInitiated) {
+        let windowsTask = Task.detached(priority: .userInitiated) {
+            WindowSnapshot.windows(on: displayID, scale: initialScale)
+        }
+        let captureTask = Task.detached(priority: .userInitiated) {
             try await Self.captureDisplay(
                 displayID: displayID,
                 width: targetWidth,
                 height: targetHeight,
                 excludingPID: ourPID
             )
-        }.value
+        }
+
+        let capturedImage: SendableImage
+        do {
+            capturedImage = try await captureTask.value
+        } catch {
+            windowsTask.cancel()
+            throw error
+        }
+        var windows = await windowsTask.value
 
         let imageWidth = capturedImage.cgImage.width
         let imageHeight = capturedImage.cgImage.height

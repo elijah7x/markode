@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) that freezes a display, lets the user mark UI defects with numbered boxes and notes into a persistent local tray, and delivers selected items as a reviewable draft (annotated overviews, close-up crops, and structured prompt text) to Tivano's composer or the clipboard.
+Markode is a standalone single-instance macOS app (main window, Dock icon, and menu-bar item) that freezes a display, lets the user mark UI defects with numbered blue boxes, annotations, solid covers, and notes into a persistent local tray, and delivers selected items as a reviewable draft (annotated overviews, close-up crops, and structured prompt text) to Tivano's composer, to other non-terminal desktop apps via confirmed paste at the cursor, or manually via the clipboard and Finder.
 
 ## Layout and Dependency Direction
 
@@ -22,7 +22,6 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - Build signed, notarized multi-channel DMG (`Stable` / `Preview` / `Beta`): `scripts/release.sh`
 - Publish GitHub Release (with `scripts/make_update_feed.py` for Stable feeds): `scripts/publish_release.sh`
 - Publish Stable `updates.json` feed to `gh-pages`: `python3 scripts/publish_update_feed.py`
-- Regenerate the app icon PNGs: `../design-archive/icon-v3/export-appicon.sh c2r1-layered-seal Markode/Resources/Assets.xcassets/AppIcon.appiconset` (`scripts/generate_icon.swift` is legacy)
 - Never commit `Markode.xcodeproj`; `project.yml` is the single source of truth.
 
 ## Conventions
@@ -32,7 +31,7 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - **Schemas**: `PoolSnapshot.currentSchema` (`1`) and the exported bundle schema (`markode.bundle/1`) change only alongside an explicit migration note.
 - **Tivano wire contract**: Types in `Packages/MarkodeCore/Sources/MarkodeCore/Tivano/` mirror Tivano's `LocalControl.swift` framing and JSON encoding, and change only together with [docs/tivano-integration.md](docs/tivano-integration.md).
 - **Tests**: Every behavior change in `MarkodeCore` ships with a Swift Testing test in `Packages/MarkodeCore/Tests/MarkodeCoreTests/`.
-- **Versioning**: Generic versioning, update-channel, and feed rules are defined in [Packages/AppUpdateKit/README.md](Packages/AppUpdateKit/README.md) and configured via `update-kit.json`. Use strict 3-part SemVer (`X.Y.Z`) for `MARKETING_VERSION` while keeping `MARKODE_RELEASE_VERSION` as `$(MARKETING_VERSION)` in `project.yml` (overridden for `-preview.N` / `-beta.N` prereleases); perform all version and monotonic build bumps via `scripts/bump_version.py` and run `scripts/release.sh --check-only` before releasing (see [ADR 0005](docs/decisions/0005-versioning-and-release-guards.md) for Markode-specific bump criteria).
+- **Versioning**: Generic versioning, update-channel, and feed rules are defined in [Packages/AppUpdateKit/README.md](Packages/AppUpdateKit/README.md) and configured via `update-kit.json`. Use strict 3-part SemVer (`X.Y.Z`) for `MARKETING_VERSION` while keeping `MARKODE_RELEASE_VERSION` as `$(MARKETING_VERSION)` in `project.yml` (overridden for `-preview.N` / `-beta.N` prereleases); perform all version and monotonic build bumps via `scripts/bump_version.py` and run `scripts/release.sh --check-only` before releasing (see [ADR 0005](docs/decisions/0005-versioning-and-release-guards.md) for Markode-specific bump criteria). Every packaged build moves the version by the bump criteria in ADR 0005 (minor for features or removals and patch for fixes), while raising only the build number is allowed solely to rebuild the same unreleased version after a failed packaging or notarization.
 
 ## Signing
 
@@ -42,7 +41,7 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 ## Boundaries
 
 - **No unsolicited foreground or TCC actions**: Do not launch `Markode.app`, trigger screen captures, steal window focus, or trigger Screen Recording / Accessibility prompts unless the owner explicitly asks in the current turn.
-- **Drafts only**: Markode never submits or sends a chat message. Tivano integration only appends to an open composer draft for human review.
+- **Drafts only**: Markode never submits or sends a chat message and never presses Return. Tivano integration only appends to an open composer draft, other desktop apps receive pasted images and text at the cursor only after a confirmation sheet, and terminal emulators are excluded as paste targets.
 - **Local-only data**: Zero telemetry and no analytics. Captured frames, crops, and bundles may contain sensitive screen contents; they remain strictly local under `~/Library/Application Support/Markode/` and leave it only via an explicit user delivery action. The only outbound network access is read-only update manifest checks and notarized DMG downloads for the signed update channels (enabled only in Developer ID-signed Release builds; no channel preference, device identifier, or user data is sent).
 - **Cross-repo boundary**: Tivano-side changes are made in a task worktree of the Tivano repository under Tivano's own `AGENTS.md` (read it before the first edit), never in its long-lived checkout.
 
@@ -67,4 +66,6 @@ Markode is a standalone macOS app (main window, Dock icon, and menu-bar item) th
 - ADR 0003: [docs/decisions/0003-bicolor-ink-swallow-app-icon.md](docs/decisions/0003-bicolor-ink-swallow-app-icon.md)
 - ADR 0004: [docs/decisions/0004-native-update-channels-and-multi-channel-distribution.md](docs/decisions/0004-native-update-channels-and-multi-channel-distribution.md)
 - ADR 0005: [docs/decisions/0005-versioning-and-release-guards.md](docs/decisions/0005-versioning-and-release-guards.md)
+- ADR 0006: [docs/decisions/0006-universal-paste-delivery.md](docs/decisions/0006-universal-paste-delivery.md)
+- Privacy & security: [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)

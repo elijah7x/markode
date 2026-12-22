@@ -8,9 +8,7 @@ struct SettingsView: View {
 
     @State private var isPermissionsExpanded = false
     @State private var isHoveringPermissionsHeader = false
-    @State private var isDeliveryExpanded = false
-    @State private var isStorageMaintenanceExpanded = false
-    @State private var confirmDeleteDelivered = false
+    @State private var pendingRetention: RetentionPeriod?
     @State private var confirmDeleteBundles = false
 
     private var hoverAnimation: Animation? {
@@ -35,44 +33,44 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                Group {
-                    if model.isShowingHushwood {
-                        hushwoodColumn
-                    } else {
-                        settingsColumn
+        VStack(spacing: 0) {
+            headerRow
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Group {
+                        if model.isShowingHushwood {
+                            HushwoodStudioPage()
+                        } else {
+                            settingsColumn
+                        }
                     }
+                    .frame(maxWidth: 580, alignment: .leading)
+                    .padding(.horizontal, 36)
+                    .padding(.top, 16)
+                    .padding(.bottom, 64)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
-            }
-            .onAppear {
-                model.permissions.refreshStatuses()
-                consumeScrollTarget(using: proxy)
-            }
-            .onChange(of: model.settingsScrollTarget) { _, _ in
-                consumeScrollTarget(using: proxy)
-            }
-            .onChange(of: model.isShowingSettings) { _, showing in
-                if showing {
-                    model.permissions.refreshStatuses()
+                .id(model.isShowingHushwood)
+                .onAppear {
                     consumeScrollTarget(using: proxy)
-                } else {
-                    confirmDeleteDelivered = false
-                    confirmDeleteBundles = false
+                }
+                .onChange(of: model.settingsScrollTarget) { _, _ in
+                    consumeScrollTarget(using: proxy)
+                }
+                .onChange(of: model.isShowingSettings) { _, showing in
+                    if showing {
+                        model.permissions.refreshStatuses()
+                        consumeScrollTarget(using: proxy)
+                    } else {
+                        resetConfirmations()
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) {
-            WindowDragArea()
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-        }
         .background(Theme.canvas)
         .task {
             model.permissions.refreshStatuses()
-            await model.refreshTargets()
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                 model.permissions.refreshStatuses()
             }
@@ -85,13 +83,7 @@ struct SettingsView: View {
             }
         }
         .onChange(of: model.isShowingHushwood) { _, _ in
-            confirmDeleteDelivered = false
-            confirmDeleteBundles = false
-        }
-        .onChange(of: model.deliveredCount) { _, count in
-            if count == 0 {
-                confirmDeleteDelivered = false
-            }
+            resetConfirmations()
         }
         .onChange(of: model.preferences.hotkeyEnabled) { _, _ in
             model.applyEntryPreferences()
@@ -101,11 +93,6 @@ struct SettingsView: View {
         }
         .onChange(of: model.preferences.floatingButtonEnabled) { _, _ in
             model.applyEntryPreferences()
-        }
-        .onChange(of: model.preferences.tivanoTarget) { _, _ in
-            Task {
-                await model.refreshTargets()
-            }
         }
         .onChange(of: model.preferences.retention) { _, _ in
             Task {
@@ -122,79 +109,55 @@ struct SettingsView: View {
 
     // MARK: - Columns & Header
 
-    private var hushwoodColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 0) {
-                SettingsWhisperBackButton(title: "Settings") {
-                    if reduceMotion {
-                        model.isShowingHushwood = false
-                    } else {
-                        withAnimation(.easeOut(duration: 0.16)) {
+    private var settingsColumn: some View {
+        VStack(alignment: .leading, spacing: 36) {
+            captureSection
+                .id(SettingsSection.capture)
+            permissionsSection
+                .id(SettingsSection.permissions)
+            deliverySection
+                .id(SettingsSection.delivery)
+            storageSection
+                .id(SettingsSection.storage)
+            aboutSection
+                .id(SettingsSection.about)
+        }
+    }
+
+    private var headerRow: some View {
+        GeometryReader { proxy in
+            let inset = max(36, (proxy.size.width - 580) / 2)
+            HStack(spacing: 12) {
+                if model.isShowingHushwood {
+                    SettingsWhisperBackButton(title: "Settings") {
+                        withAnimation(hoverAnimation) {
                             model.isShowingHushwood = false
+                        }
+                    }
+                } else {
+                    SettingsWhisperBackButton(title: "Back") {
+                        withAnimation(hoverAnimation) {
+                            model.closeSettings()
                         }
                     }
                 }
 
-                Spacer(minLength: 0)
-            }
+                Spacer(minLength: 12)
 
-            HushwoodStudioPage()
-        }
-        .frame(maxWidth: 640, alignment: .leading)
-        .padding(.horizontal, 36)
-        .padding(.top, 52)
-        .padding(.bottom, 64)
-    }
-
-    private var settingsColumn: some View {
-        VStack(alignment: .leading, spacing: 32) {
-            headerRow
-
-            captureSection
-                .id(SettingsSection.capture)
-
-            permissionsSection
-                .id(SettingsSection.permissions)
-
-            deliverySection
-                .id(SettingsSection.delivery)
-
-            storageSection
-                .id(SettingsSection.storage)
-
-            aboutSection
-                .id(SettingsSection.about)
-        }
-        .frame(maxWidth: 580, alignment: .leading)
-        .padding(.horizontal, 36)
-        .padding(.top, 52)
-        .padding(.bottom, 64)
-    }
-
-    private var headerRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            SettingsWhisperBackButton(title: "Back") {
-                if reduceMotion {
-                    model.closeSettings()
-                } else {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        model.closeSettings()
+                if !model.isShowingHushwood {
+                    SettingsHushwoodHeaderButton {
+                        withAnimation(hoverAnimation) {
+                            model.isShowingHushwood = true
+                        }
                     }
                 }
             }
-
-            Spacer(minLength: 12)
-
-            SettingsHushwoodHeaderButton {
-                if reduceMotion {
-                    model.isShowingHushwood = true
-                } else {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        model.isShowingHushwood = true
-                    }
-                }
-            }
+            .padding(.leading, max(88, inset))
+            .padding(.trailing, inset)
+            .frame(maxHeight: .infinity)
         }
+        .frame(height: 52)
+        .background(WindowDragArea())
     }
 
     private func sectionTitle(_ title: LocalizedStringKey) -> some View {
@@ -246,14 +209,14 @@ struct SettingsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Capture")
 
-            MarkodeSection(footer: "The menu bar icon is always available.") {
-                MarkodeRow("Global shortcut", showDivider: !model.hotkeyRegistrationFailed) {
+            MarkodeCard {
+                MarkodeRow("Global shortcut") {
                     HStack(spacing: 10) {
                         ShortcutRecorder(shortcut: $preferences.hotkey)
                             .disabled(!preferences.hotkeyEnabled)
                             .opacity(preferences.hotkeyEnabled ? 1 : 0.45)
 
-                        Toggle("", isOn: $preferences.hotkeyEnabled)
+                        Toggle(isOn: $preferences.hotkeyEnabled) { EmptyView() }
                             .labelsHidden()
                             .toggleStyle(MarkodeSwitchStyle())
                             .accessibilityLabel(Text("Global shortcut"))
@@ -261,24 +224,16 @@ struct SettingsView: View {
                 }
 
                 if model.hotkeyRegistrationFailed {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 11))
-                            Text("This shortcut is taken. Pick another one.")
-                                .font(.system(size: 11.5, weight: .medium))
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(Theme.statusWarning)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 2)
-                        .padding(.bottom, 12)
-
-                        Rectangle()
-                            .fill(Theme.hairline)
-                            .frame(height: 0.5)
-                            .padding(.leading, 16)
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                        Text("This shortcut is taken. Pick another one.")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Spacer(minLength: 0)
                     }
+                    .foregroundStyle(Theme.statusWarning)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
                 }
 
                 MarkodeRow("Floating button") {
@@ -330,11 +285,6 @@ struct SettingsView: View {
 
                 if isExpanded {
                     ForEach(MarkodePermissionKind.allCases, id: \.self) { kind in
-                        Rectangle()
-                            .fill(Theme.hairline)
-                            .frame(height: 0.5)
-                            .padding(.leading, 16)
-
                         SettingsPermissionRow(
                             kind: kind,
                             isGranted: model.permissions.isGranted(kind),
@@ -416,126 +366,126 @@ struct SettingsView: View {
 
     private var deliverySection: some View {
         @Bindable var preferences = model.preferences
-        let targetSummary = preferences.selectedDeliveryTarget.isTivano
-            ? preferences.tivanoTarget.displayName
-            : preferences.selectedDeliveryTarget.displayName
-        let summary = "\(preferences.promptLanguage.displayName) · \(targetSummary)"
 
         return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Delivery")
 
-            ColophonMistDisclosureTray(
-                title: String(localized: "Delivery preferences"),
-                summary: summary,
-                isExpanded: isDeliveryExpanded
-            ) {
-                withAnimation(disclosureAnimation) {
-                    isDeliveryExpanded.toggle()
+            MarkodeCard {
+                MarkodeRow("Draft language") {
+                    MarkodeMenuPicker(
+                        selection: $preferences.promptLanguage,
+                        options: Array(PromptLanguageSetting.allCases),
+                        label: \.displayName
+                    )
                 }
-            } content: {
-                VStack(alignment: .leading, spacing: 14) {
-                    disclosureControlRow("Draft language") {
-                        MarkodeMenuPicker(
-                            selection: $preferences.promptLanguage,
-                            options: Array(PromptLanguageSetting.allCases),
-                            label: \.displayName
-                        )
-                    }
-
-                    disclosureControlRow("Bring Tivano to the front after sending") {
-                        Toggle("", isOn: $preferences.activateTivanoAfterSend)
-                            .labelsHidden()
-                            .toggleStyle(MarkodeSwitchStyle())
-                            .accessibilityLabel(Text("Bring Tivano to the front after sending"))
-                    }
-
-                    disclosureControlRow("Tivano edition") {
-                        MarkodeMenuPicker(
-                            selection: $preferences.tivanoTarget,
-                            options: Array(TivanoTarget.allCases),
-                            label: \.displayName
-                        )
-                    }
-                }
-                .padding(.top, 4)
             }
         }
     }
 
     // MARK: - Section 4: Storage
 
-    private var storageSection: some View {
-        @Bindable var preferences = model.preferences
-        let maintenanceSummary = model.deliveredCount > 0
-            ? String(localized: "\(model.deliveredCount) delivered")
-            : String(localized: "Data folder & cleanup")
+    private func resetConfirmations() {
+        pendingRetention = nil
+        confirmDeleteBundles = false
+    }
 
-        return VStack(alignment: .leading, spacing: 10) {
+    private var retentionSelection: Binding<RetentionPeriod> {
+        Binding {
+            pendingRetention ?? model.preferences.retention
+        } set: { period in
+            resetConfirmations()
+            if (period.interval ?? .infinity) < (model.preferences.retention.interval ?? .infinity) {
+                // Pruning observes the saved preference. Keep it untouched until confirmation.
+                pendingRetention = period
+            } else {
+                model.preferences.retention = period
+            }
+        }
+    }
+
+    private var storageSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Storage")
 
             MarkodeCard {
                 MarkodeRow(
                     "Auto-discard",
-                    subtitle: "Applies to both staged and delivered marks, plus exported bundles."
+                    subtitle: "Deletes staged marks, delivered marks and exported copies after the selected period."
                 ) {
                     MarkodeMenuPicker(
-                        selection: $preferences.retention,
+                        selection: retentionSelection,
                         options: Array(RetentionPeriod.allCases),
                         label: \.displayName
                     )
                 }
-            }
 
-            ColophonMistDisclosureTray(
-                title: String(localized: "Storage maintenance"),
-                summary: maintenanceSummary,
-                isExpanded: isStorageMaintenanceExpanded
-            ) {
-                let collapsing = isStorageMaintenanceExpanded
-                withAnimation(disclosureAnimation) {
-                    isStorageMaintenanceExpanded.toggle()
-                }
-                if collapsing {
-                    confirmDeleteDelivered = false
-                    confirmDeleteBundles = false
-                }
-            } content: {
-                VStack(alignment: .leading, spacing: 16) {
-                    disclosureDestructiveRow(
-                        title: "Delete Delivered Items",
-                        isConfirming: $confirmDeleteDelivered,
-                        isDisabled: model.deliveredCount == 0
-                    ) {
-                        Text("\(model.deliveredCount) delivered")
-                            .monospacedDigit()
-                    } onConfirm: {
-                        Task {
-                            await model.deleteDelivered()
-                        }
+                MarkodeRow("Data folder") {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([model.store.root])
                     }
+                    .markodePill(.regular, role: .neutral)
+                }
 
-                    disclosureDestructiveRow(
-                        title: "Delete Exported Bundles",
-                        isConfirming: $confirmDeleteBundles,
-                        isDisabled: model.isSending
-                    ) {
-                        Text("Agents can no longer open screenshots that earlier drafts point to by path.")
-                    } onConfirm: {
-                        Task {
-                            await model.deleteAllBundles()
-                        }
-                    }
-
-                    disclosureControlRow("Data folder") {
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([model.store.root])
-                        }
-                        .markodePill(.regular, role: .neutral)
-                    }
-                }
-                .padding(.top, 4)
+                exportedCopiesRow
             }
         }
+        .alert(
+            "Shorten the auto-discard period?",
+            isPresented: Binding(
+                get: { pendingRetention != nil },
+                set: { if !$0 { pendingRetention = nil } }
+            ),
+            presenting: pendingRetention
+        ) { period in
+            Button("Cancel", role: .cancel) { pendingRetention = nil }
+            Button("Confirm Delete", role: .destructive) {
+                pendingRetention = nil
+                model.preferences.retention = period
+            }
+        } message: { period in
+            Text("Changing to \(period.displayName) will permanently delete older marks and exported copies, including staged marks.")
+        }
+    }
+
+    private var exportedCopiesRow: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Exported copies")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.inkPrimary)
+
+                Text("Deleting these copies breaks links to screenshots in earlier drafts.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 12)
+
+            if confirmDeleteBundles {
+                Button("Cancel") {
+                    withAnimation(confirmAnimation) { confirmDeleteBundles = false }
+                }
+                .markodePill(.compact, role: .neutral)
+
+                Button("Confirm Delete") {
+                    withAnimation(confirmAnimation) { confirmDeleteBundles = false }
+                    Task { await model.deleteAllBundles() }
+                }
+                .markodePill(.compact, role: .dangerConfirm)
+                .disabled(model.isSending)
+            } else {
+                Button("Delete Exported Copies") {
+                    withAnimation(confirmAnimation) { confirmDeleteBundles = true }
+                }
+                .markodePill(.regular, role: .destructiveOnHover)
+                .disabled(model.isSending)
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.vertical, 10)
+        .frame(minHeight: 48)
     }
 
     // MARK: - Section 5: About
@@ -546,80 +496,6 @@ struct SettingsView: View {
 
             UpdatesSettingsSection()
         }
-    }
-
-    // MARK: - Shared Disclosure Row Helpers
-
-    private func disclosureControlRow<Trailing: View>(
-        _ title: LocalizedStringKey,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.inkPrimary)
-
-            Spacer(minLength: 12)
-
-            trailing()
-        }
-        .frame(minHeight: 30)
-    }
-
-    private func disclosureDestructiveRow<Subtitle: View>(
-        title: LocalizedStringKey,
-        isConfirming: Binding<Bool>,
-        isDisabled: Bool,
-        @ViewBuilder subtitle: () -> Subtitle,
-        onConfirm: @escaping () -> Void
-    ) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.inkPrimary)
-
-                subtitle()
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Theme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 12)
-
-            if isConfirming.wrappedValue {
-                HStack(spacing: 6) {
-                    Button("Cancel") {
-                        withAnimation(confirmAnimation) {
-                            isConfirming.wrappedValue = false
-                        }
-                    }
-                    .markodePill(.compact, role: .neutral)
-
-                    Button("Confirm Delete") {
-                        withAnimation(confirmAnimation) {
-                            isConfirming.wrappedValue = false
-                        }
-                        onConfirm()
-                    }
-                    .markodePill(.compact, role: .dangerConfirm)
-                    .disabled(isDisabled)
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
-            } else {
-                Button(title) {
-                    withAnimation(confirmAnimation) {
-                        confirmDeleteDelivered = false
-                        confirmDeleteBundles = false
-                        isConfirming.wrappedValue = true
-                    }
-                }
-                .markodePill(.regular, role: .destructiveOnHover)
-                .disabled(isDisabled)
-                .transition(.opacity)
-            }
-        }
-        .frame(minHeight: 36)
     }
 }
 

@@ -9,39 +9,6 @@ nonisolated enum WorkspaceLayout: String, CaseIterable, Hashable, Sendable {
     case list
 }
 
-nonisolated enum TivanoTarget: String, CaseIterable, Hashable, Sendable {
-    case automatic
-    case release
-    case preview
-    case dev
-
-    var displayName: String {
-        switch self {
-        case .automatic:
-            String(localized: "Automatic")
-        case .release:
-            TivanoEdition.release.displayName
-        case .preview:
-            TivanoEdition.preview.displayName
-        case .dev:
-            TivanoEdition.dev.displayName
-        }
-    }
-
-    var editions: [TivanoEdition] {
-        switch self {
-        case .automatic:
-            TivanoEdition.allCases
-        case .release:
-            [.release]
-        case .preview:
-            [.preview]
-        case .dev:
-            [.dev]
-        }
-    }
-}
-
 nonisolated enum PromptLanguageSetting: String, CaseIterable, Hashable, Sendable {
     case system
     case zhHans
@@ -110,9 +77,7 @@ final class Preferences {
         static let hotkey = "markode.hotkey"
         static let floatingButtonEnabled = "markode.floatingButtonEnabled"
         static let floatingButtonOrigin = "markode.floatingButtonOrigin"
-        static let tivanoTarget = "markode.tivanoTarget"
         static let deliveryTarget = "markode.deliveryTarget"
-        static let activateTivanoAfterSend = "markode.activateTivanoAfterSend"
         static let promptLanguage = "markode.promptLanguage"
         static let legacyShowDelivered = "markode.showDelivered"
         static let legacyRetention = "markode.retention"
@@ -149,20 +114,18 @@ final class Preferences {
         }
     }
 
-    var tivanoTarget: TivanoTarget = .automatic {
-        didSet { defaults.set(tivanoTarget.rawValue, forKey: Keys.tivanoTarget) }
-    }
+    private var chosenTarget: DeliveryTarget?
+    var hasChosenDeliveryTarget: Bool { chosenTarget != nil }
+    var automaticDeliveryTarget: DeliveryTarget = .tivano
 
-    var selectedDeliveryTarget: DeliveryTarget = .tivano {
-        didSet {
-            if let data = try? JSONEncoder().encode(selectedDeliveryTarget) {
+    var selectedDeliveryTarget: DeliveryTarget {
+        get { chosenTarget ?? automaticDeliveryTarget }
+        set {
+            chosenTarget = newValue
+            if let data = try? JSONEncoder().encode(newValue) {
                 defaults.set(data, forKey: Keys.deliveryTarget)
             }
         }
-    }
-
-    var activateTivanoAfterSend: Bool = true {
-        didSet { defaults.set(activateTivanoAfterSend, forKey: Keys.activateTivanoAfterSend) }
     }
 
     var promptLanguage: PromptLanguageSetting = .system {
@@ -198,9 +161,9 @@ final class Preferences {
             || defaults.object(forKey: Keys.hotkey) != nil
             || defaults.object(forKey: Keys.floatingButtonEnabled) != nil
             || defaults.object(forKey: Keys.floatingButtonOrigin) != nil
-            || defaults.object(forKey: Keys.tivanoTarget) != nil
+            || defaults.object(forKey: "markode.tivanoTarget") != nil
             || defaults.object(forKey: Keys.deliveryTarget) != nil
-            || defaults.object(forKey: Keys.activateTivanoAfterSend) != nil
+            || defaults.object(forKey: "markode.activateTivanoAfterSend") != nil
             || defaults.object(forKey: Keys.promptLanguage) != nil
             || defaults.object(forKey: Keys.legacyShowDelivered) != nil
 
@@ -223,18 +186,8 @@ final class Preferences {
             self.floatingButtonOrigin = CGPoint(x: x, y: y)
         }
 
-        if let raw = defaults.string(forKey: Keys.tivanoTarget),
-           let target = TivanoTarget(rawValue: raw) {
-            self.tivanoTarget = target
-        }
-
-        if let data = defaults.data(forKey: Keys.deliveryTarget),
-           let decoded = try? JSONDecoder().decode(DeliveryTarget.self, from: data) {
-            self.selectedDeliveryTarget = decoded
-        }
-
-        if defaults.object(forKey: Keys.activateTivanoAfterSend) != nil {
-            self.activateTivanoAfterSend = defaults.bool(forKey: Keys.activateTivanoAfterSend)
+        if let data = defaults.data(forKey: Keys.deliveryTarget) {
+            self.chosenTarget = try? JSONDecoder().decode(DeliveryTarget.self, from: data)
         }
 
         if let raw = defaults.string(forKey: Keys.promptLanguage),
@@ -250,6 +203,8 @@ final class Preferences {
             // and defaulted delivered retention to 30 days; preserve everything until explicitly chosen.
             self.retention = .never
             defaults.set(RetentionPeriod.never.rawValue, forKey: Keys.autoDiscard)
+        } else {
+            defaults.set(RetentionPeriod.sevenDays.rawValue, forKey: Keys.autoDiscard)
         }
 
         if defaults.object(forKey: Keys.autoUpdateEnabled) != nil {

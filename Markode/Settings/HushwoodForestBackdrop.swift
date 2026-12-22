@@ -1,37 +1,78 @@
-import AppKit
+import CoreGraphics
 import SwiftUI
 
 /// Borderless, transparent-ground hand-drawn ink & graphite pine valley sketch horizon.
-/// Renders once per quantized pixel size and color scheme into an offscreen NSImage with zero timers,
+/// Renders once per quantized pixel size and color scheme into an offscreen bitmap with zero timers,
 /// animations, or idle CPU, letting the window backdrop shine directly through.
 struct HushwoodForestBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
+    @State private var image: CGImage?
+
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
             if size.width > 1, size.height > 1 {
-                let image = RenderCache.image(
-                    for: size,
-                    scale: max(1, displayScale),
-                    isDark: colorScheme == .dark
-                )
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: size.width, height: size.height)
-                    .accessibilityHidden(true)
-            } else {
+                let key = ForestRenderKey(size: size, scale: max(1, displayScale), isDark: colorScheme == .dark)
                 Color.clear
+                    .overlay {
+                        if let image {
+                            Image(decorative: image, scale: key.scale)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: size.width, height: size.height)
+                        }
+                    }
+                    .task(id: key) {
+                        let rendered = await RenderCache.shared.image(for: key)
+                        guard !Task.isCancelled else { return }
+                        image = rendered
+                    }
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+}
 
-    /// Renders a deterministic, borderless hand-sketched pine valley horizon on a transparent canvas.
-    static func renderImage(size: CGSize, scale: CGFloat, isDark: Bool) -> NSImage {
+nonisolated private struct ForestRenderKey: Equatable, Sendable {
+    let size: CGSize
+    let scale: CGFloat
+    let isDark: Bool
+
+    init(size: CGSize, scale: CGFloat, isDark: Bool) {
+        func quantize(_ dimension: CGFloat) -> CGFloat {
+            max(1, (dimension * scale / 4).rounded()) * 4 / scale
+        }
+        self.size = CGSize(width: quantize(size.width), height: quantize(size.height))
+        self.scale = scale
+        self.isDark = isDark
+    }
+}
+
+// Serialize bitmap work off the main actor and skip obsolete resize requests.
+private actor RenderCache {
+    static let shared = RenderCache()
+    private var entries: [(key: ForestRenderKey, image: CGImage)] = []
+
+    func image(for key: ForestRenderKey) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        if let index = entries.firstIndex(where: { $0.key == key }) {
+            let hit = entries.remove(at: index)
+            entries.append(hit)
+            return hit.image
+        }
+        guard let image = ForestRenderer.renderImage(size: key.size, scale: key.scale, isDark: key.isDark),
+              !Task.isCancelled else { return nil }
+        if entries.count >= 2 { entries.removeFirst() }
+        entries.append((key, image))
+        return image
+    }
+}
+
+nonisolated private enum ForestRenderer {
+    static func renderImage(size: CGSize, scale: CGFloat, isDark: Bool) -> CGImage? {
         let clampedScale = max(1, scale)
         let width = max(1, size.width)
         let height = max(1, size.height)
@@ -49,7 +90,7 @@ struct HushwoodForestBackdrop: View {
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               )
         else {
-            return NSImage(size: CGSize(width: width, height: height))
+            return nil
         }
 
         // Start from a 100% transparent ground (alpha = 0) with zero background wash.
@@ -71,49 +112,7 @@ struct HushwoodForestBackdrop: View {
         drawDriftingLeaf(in: ctx, colorSpace: colorSpace, width: width, height: height, palette: palette)
         applyFourEdgeFeatherMask(in: ctx, colorSpace: colorSpace, width: width, height: height)
 
-        guard let cgImage = ctx.makeImage() else {
-            return NSImage(size: CGSize(width: width, height: height))
-        }
-        return NSImage(cgImage: cgImage, size: CGSize(width: width, height: height))
-    }
-}
-
-// MARK: - Offscreen Cache
-
-@MainActor
-private enum RenderCache {
-    nonisolated private struct Key: Hashable {
-        let pixelWidth: Int
-        let pixelHeight: Int
-        let isDark: Bool
-    }
-
-    private static let maxEntries = 8
-    private static let pixelQuantum = 4
-    private static var entries: [Key: NSImage] = [:]
-    private static var order: [Key] = []
-
-    static func image(for size: CGSize, scale: CGFloat, isDark: Bool) -> NSImage {
-        let rawW = max(1, Int((size.width * scale).rounded()))
-        let rawH = max(1, Int((size.height * scale).rounded()))
-        let qW = max(pixelQuantum, ((rawW + pixelQuantum / 2) / pixelQuantum) * pixelQuantum)
-        let qH = max(pixelQuantum, ((rawH + pixelQuantum / 2) / pixelQuantum) * pixelQuantum)
-        let key = Key(pixelWidth: qW, pixelHeight: qH, isDark: isDark)
-
-        if let cached = entries[key] {
-            return cached
-        }
-
-        let quantizedSize = CGSize(width: CGFloat(qW) / scale, height: CGFloat(qH) / scale)
-        let rendered = HushwoodForestBackdrop.renderImage(size: quantizedSize, scale: scale, isDark: isDark)
-
-        if order.count >= maxEntries, let evicted = order.first {
-            order.removeFirst()
-            entries.removeValue(forKey: evicted)
-        }
-        entries[key] = rendered
-        order.append(key)
-        return rendered
+        return ctx.makeImage()
     }
 }
 
@@ -203,7 +202,7 @@ nonisolated private func forestRGBA(_ hex: UInt32, alpha: CGFloat) -> CGColor {
 
 // MARK: - Sketch Layers
 
-private extension HushwoodForestBackdrop {
+nonisolated private extension ForestRenderer {
     static func valleyY(
         x: CGFloat,
         width w: CGFloat,

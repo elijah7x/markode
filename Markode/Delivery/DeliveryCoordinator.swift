@@ -12,6 +12,8 @@ nonisolated enum TivanoAvailability: Equatable, Sendable {
 nonisolated struct DeliveryOutcome: Sendable {
     var notice: Notice
     var bundle: ExportedBundle?
+    /// The user has to look at the target's draft next, so Markode must not cover it.
+    var keepsTargetInFront = false
 }
 
 final class DeliveryCoordinator {
@@ -30,8 +32,7 @@ final class DeliveryCoordinator {
     }
 
     func resolve() async -> (TivanoConnection?, TivanoAvailability) {
-        let endpoints = preferences.tivanoTarget.editions.map { TivanoEndpoint.standard($0) }
-        let connections = await client.discover(endpoints)
+        let connections = await client.discover()
 
         if let supported = connections.first(where: { $0.welcome.supportsDraftAppend }) {
             return (supported, .ready(supported.welcome.edition))
@@ -47,11 +48,39 @@ final class DeliveryCoordinator {
         return status
     }
 
+    func exportForManualUse(_ ids: [UUID], snapshot: PoolSnapshot) async throws -> ExportedBundle {
+        let selected = Set(ids)
+        let fragments = snapshot.fragments.filter { selected.contains($0.id) }
+        guard !fragments.isEmpty else { throw CocoaError(.fileNoSuchFile) }
+        return try await exportManual(fragments, sessions: snapshot.sessions, language: preferences.promptLanguage.resolved)
+    }
+
+    private func exportManual(
+        _ fragments: [Fragment], sessions: [CaptureSession], language: PromptLanguage
+    ) async throws -> ExportedBundle {
+        let plan = DeliveryPlan.make(fragments: fragments, sessions: sessions, attachmentBudget: 0)
+        return try await BundleExporter.export(plan, store: store, language: language)
+    }
+
+    private func copyFallback(_ bundle: ExportedBundle, automatic: Bool) -> DeliveryOutcome {
+        let copied = UniversalPaster.copyText(bundle.promptText, automatic: automatic)
+        let message: String
+        if !copied {
+            message = String(localized: "Couldn't copy the draft.")
+        } else if automatic {
+            message = String(localized: "Couldn't confirm the target window or input. Only text and file paths were copied.")
+        } else {
+            message = String(localized: "Only text and file paths were copied. Items remain staged.")
+        }
+        return DeliveryOutcome(notice: Notice(text: message, isError: automatic || !copied), bundle: bundle)
+    }
+
     func deliver(
         _ ids: [UUID],
         snapshot: PoolSnapshot,
         to target: DeliveryTarget,
-        copyOnlyFallback: Bool = false
+        copyOnlyFallback: Bool = false,
+        confirmedContext: InspectedTargetContext? = nil
     ) async -> DeliveryOutcome {
         let idSet = Set(ids)
         let fragments = snapshot.fragments.filter { idSet.contains($0.id) }
@@ -101,16 +130,16 @@ final class DeliveryCoordinator {
                 )
             }
 
-        case .application(let bundleID, let displayName, let pasteMode):
+        case .application(let bundleID, let displayName):
             return await deliverToApplication(
                 bundleID: bundleID,
                 displayName: displayName,
-                pasteMode: pasteMode,
                 attachmentBudget: target.attachmentBudget,
                 fragments: fragments,
                 sessions: sessions,
                 language: language,
-                copyOnlyFallback: copyOnlyFallback
+                copyOnlyFallback: copyOnlyFallback,
+                confirmedContext: confirmedContext
             )
         }
     }
@@ -118,12 +147,12 @@ final class DeliveryCoordinator {
     private func deliverToApplication(
         bundleID: String,
         displayName: String,
-        pasteMode: AgentPasteMode,
         attachmentBudget: Int,
         fragments: [Fragment],
         sessions: [CaptureSession],
         language: PromptLanguage,
-        copyOnlyFallback: Bool
+        copyOnlyFallback: Bool,
+        confirmedContext: InspectedTargetContext?
     ) async -> DeliveryOutcome {
         let fragmentIDs = fragments.map(\.id)
         let count = fragments.count
@@ -148,34 +177,29 @@ final class DeliveryCoordinator {
         }
 
         if copyOnlyFallback {
-            let activated = UniversalPaster.copyDraftAndActivate(bundle: bundle, bundleID: bundleID)
-            if activated {
-                return DeliveryOutcome(
-                    notice: Notice(
-                        text: String(localized: "Copied draft and opened \(displayName). Press ⌘V to paste."),
-                        isError: false
-                    ),
-                    bundle: bundle
-                )
-            }
-            return DeliveryOutcome(
-                notice: Notice(
-                    text: String(localized: "Copied draft, but couldn't switch to \(displayName). Open it and press ⌘V."),
-                    isError: true
-                ),
-                bundle: bundle
-            )
+            return copyFallback(bundle, automatic: false)
         }
 
         do {
-            try await UniversalPaster.paste(
+            let result = try await UniversalPaster.paste(
                 bundle: bundle,
-                to: bundleID,
-                appName: displayName,
-                mode: pasteMode
+                to: .application(bundleID: bundleID, displayName: displayName),
+                confirmed: confirmedContext
             )
-            try? await store.setStatus(fragmentIDs, to: .delivered)
-            let message: String = if pasteMode == .richDraft && !bundle.attachmentURLs.isEmpty {
+            switch result {
+            case .unconfirmed:
+                return DeliveryOutcome(
+                    notice: Notice(
+                        text: String(localized: "Paste sent. Check the draft before marking these items as delivered."),
+                        isError: true
+                    ),
+                    bundle: bundle,
+                    keepsTargetInFront: true
+                )
+            case .confirmed:
+                try? await store.setStatus(fragmentIDs, to: .delivered)
+            }
+            let message: String = if !bundle.attachmentURLs.isEmpty {
                 String(
                     localized: "Pasted \(count) items and \(bundle.attachmentURLs.count) images into \(displayName)."
                 )
@@ -186,43 +210,33 @@ final class DeliveryCoordinator {
                 notice: Notice(text: message, isError: false),
                 bundle: bundle
             )
-        } catch let error as UniversalPasteError {
-            try? FileManager.default.removeItem(at: bundle.directory)
-            if case .noEditableInput(let name) = error {
-                let fallbackPlan = DeliveryPlan.make(
-                    fragments: fragments,
-                    sessions: sessions,
-                    attachmentBudget: 0
-                )
-                if let fallbackBundle = try? await BundleExporter.export(
-                    fallbackPlan,
-                    store: store,
-                    language: language
-                ) {
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(fallbackBundle.promptText, forType: .string)
-                    return DeliveryOutcome(
-                        notice: Notice(
-                            text: String(localized: "Couldn't confirm an active chat input in \(name). Draft copied — click the chat box and press ⌘V."),
-                            isError: true
-                        ),
-                        bundle: fallbackBundle
-                    )
-                }
-            }
+        } catch UniversalPasteError.afterImages {
             return DeliveryOutcome(
                 notice: Notice(
-                    text: Self.universalPasteErrorMessage(for: error, appName: displayName),
+                    text: String(localized: "Images may already be in the draft. Remove them before retrying."),
                     isError: true
                 ),
-                bundle: nil
+                bundle: bundle
             )
+        } catch UniversalPasteError.unverifiedTarget {
+            let changeCount = NSPasteboard.general.changeCount
+            try? FileManager.default.removeItem(at: bundle.directory)
+            guard let manual = try? await exportManual(fragments, sessions: sessions, language: language),
+                  NSPasteboard.general.changeCount == changeCount else {
+                return DeliveryOutcome(
+                    notice: Notice(text: String(localized: "Couldn't copy the draft."), isError: true),
+                    bundle: nil
+                )
+            }
+            return copyFallback(manual, automatic: true)
         } catch {
             try? FileManager.default.removeItem(at: bundle.directory)
+            let clipboardChanged = if case UniversalPasteError.clipboardChanged = error { true } else { false }
             return DeliveryOutcome(
                 notice: Notice(
-                    text: String(localized: "Couldn't paste into \(displayName) (\(error.localizedDescription))."),
+                    text: clipboardChanged
+                        ? String(localized: "The clipboard changed before pasting. Nothing was sent. Try again.")
+                        : String(localized: "Couldn't paste into \(displayName)."),
                     isError: true
                 ),
                 bundle: nil
@@ -267,16 +281,11 @@ final class DeliveryCoordinator {
             let draft = TivanoDraft(
                 text: bundle.promptText,
                 attachmentPaths: bundle.attachmentURLs.map(\.path),
-                activate: preferences.activateTivanoAfterSend
+                activate: true
             )
 
             do {
-                if preferences.activateTivanoAfterSend {
-                    // macOS lets Tivano come to the front only when the active app yields activation to it.
-                    NSApp.yieldActivation(
-                        toApplicationWithBundleIdentifier: Self.bundleIdentifier(for: edition)
-                    )
-                }
+                NSApp.yieldActivation(toApplicationWithBundleIdentifier: Self.bundleIdentifier(for: edition))
                 _ = try await client.appendDraft(draft, to: connection.endpoint)
                 try? await store.setStatus(fragmentIDs, to: .delivered)
                 return DeliveryOutcome(
@@ -313,9 +322,13 @@ final class DeliveryCoordinator {
                         bundle: bundle
                     )
                 case .transport(let reason):
+                    let failedBeforeSend = reason.hasPrefix("connect_errno_")
+                        || ["endpoint_permission", "peer_mismatch", "path_too_long"].contains(reason)
                     return DeliveryOutcome(
                         notice: Notice(
-                            text: String(localized: "Couldn't reach Tivano (\(reason))."),
+                            text: failedBeforeSend
+                                ? String(localized: "Couldn't reach Tivano (\(reason)).")
+                                : Self.unknownResult,
                             isError: true
                         ),
                         bundle: bundle
@@ -324,7 +337,7 @@ final class DeliveryCoordinator {
             } catch {
                 return DeliveryOutcome(
                     notice: Notice(
-                        text: String(localized: "Couldn't reach Tivano (\(error.localizedDescription))."),
+                        text: Self.unknownResult,
                         isError: true
                     ),
                     bundle: bundle
@@ -366,31 +379,13 @@ final class DeliveryCoordinator {
                 editions.append(edition)
             }
             return editions.map(bundleIdentifier(for:))
-        case .application(let bundleID, _, _):
+        case .application(let bundleID, _):
             return [bundleID]
         }
     }
 
-    private static func universalPasteErrorMessage(
-        for error: UniversalPasteError,
-        appName: String
-    ) -> String {
-        switch error {
-        case .accessibilityDenied:
-            String(localized: "Grant Accessibility access in System Settings to paste into \(appName).")
-        case .notRunning(let name):
-            String(localized: "\(name) isn't running. Open it and try again.")
-        case .noVisibleWindow(let name):
-            String(localized: "No visible window found in \(name). Open a chat window and try again.")
-        case .noEditableInput(let name):
-            String(localized: "Couldn't confirm an active chat input in \(name). Draft copied — click the chat box and press ⌘V.")
-        case .focusChanged(let name):
-            String(localized: "Stopped pasting because \(name) lost focus.")
-        case .activationTimedOut(let name):
-            String(localized: "Couldn't bring \(name) to the front. Switch to it and try again.")
-        case .eventFailed:
-            String(localized: "Couldn't send the paste shortcut to \(appName).")
-        }
+    private static var unknownResult: String {
+        String(localized: "The delivery result is unknown. Check the Tivano draft before retrying.")
     }
 
     private static func rejectedMessage(for failure: TivanoFailure) -> String {

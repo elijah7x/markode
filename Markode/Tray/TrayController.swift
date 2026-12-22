@@ -75,8 +75,11 @@ private final class MarkodeWindow: NSWindow {
 final class TrayController: NSObject, NSWindowDelegate {
     static weak var shared: TrayController?
 
+    private static let frameAutosaveName = "MarkodeMain"
+
     private weak var model: AppModel?
     private var window: MarkodeWindow?
+    private var isReopening = false
     private var hidWindowForCapture = false
     private var isStartingCapture = false
 
@@ -99,8 +102,24 @@ final class TrayController: NSObject, NSWindowDelegate {
         Task { @MainActor [weak window] in
             window?.positionTrafficLights()
         }
+        bringToFrontIfDeclined()
         Task {
             await model?.refreshTargets()
+        }
+    }
+
+    /// macOS may decline `activate()` while another app is in front, as after a failed paste.
+    /// Reopening the running app through Launch Services does bring it forward.
+    private func bringToFrontIfDeclined() {
+        guard !NSApp.isActive, !isReopening else { return }
+        isReopening = true
+        Task {
+            defer { isReopening = false }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !NSApp.isActive else { return }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
         }
     }
 
@@ -108,16 +127,18 @@ final class TrayController: NSObject, NSWindowDelegate {
         guard let model, !model.isMarking, !isStartingCapture else { return }
 
         let wasVisible = window?.isVisible == true
-        if wasVisible {
-            hidWindowForCapture = true
-            window?.orderOut(nil)
-        } else {
+        guard wasVisible else {
             hidWindowForCapture = false
+            model.startMarking()
+            return
         }
+
+        hidWindowForCapture = true
+        window?.orderOut(nil)
 
         isStartingCapture = true
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: .milliseconds(35))
             guard let self else { return }
             self.isStartingCapture = false
             guard let model = self.model else {
@@ -137,23 +158,44 @@ final class TrayController: NSObject, NSWindowDelegate {
 
     // MARK: - NSWindowDelegate
 
+    func windowWillClose(_ notification: Notification) {
+        guard let closingWindow = notification.object as? MarkodeWindow,
+              closingWindow === window else {
+            return
+        }
+        hidWindowForCapture = false
+        model?.closeSettings()
+        model?.cancelPendingDelivery()
+        closingWindow.saveFrame(usingName: Self.frameAutosaveName)
+        closingWindow.setFrameAutosaveName("")
+        closingWindow.delegate = nil
+        closingWindow.model = nil
+        closingWindow.contentViewController = nil
+        window = nil
+    }
+
     func windowDidResize(_ notification: Notification) {
+        guard (notification.object as? MarkodeWindow) === window else { return }
         window?.positionTrafficLights()
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
+        guard (notification.object as? MarkodeWindow) === window else { return }
         window?.positionTrafficLights()
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
+        guard (notification.object as? MarkodeWindow) === window else { return }
         window?.positionTrafficLights()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        guard (notification.object as? MarkodeWindow) === window else { return }
         window?.positionTrafficLights()
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        guard (notification.object as? MarkodeWindow) === window else { return }
         window?.positionTrafficLights()
     }
 
@@ -220,8 +262,10 @@ final class TrayController: NSObject, NSWindowDelegate {
 
         newWindow.setContentSize(NSSize(width: 1000, height: 660))
         newWindow.minSize = NSSize(width: 640, height: 460)
-        newWindow.center()
-        newWindow.setFrameAutosaveName("MarkodeMain")
+        if !newWindow.setFrameUsingName(Self.frameAutosaveName) {
+            newWindow.center()
+        }
+        newWindow.setFrameAutosaveName(Self.frameAutosaveName)
         newWindow.positionTrafficLights()
 
         self.window = newWindow

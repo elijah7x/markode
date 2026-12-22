@@ -5,6 +5,7 @@ import SwiftUI
 // MARK: - App Icon Cache & View
 
 private enum TargetAppIconCache {
+    private static let maxEntries = 32
     private static let tivanoBundleIDs = [
         "dev.tivano.Tivano",
         "dev.tivano.Tivano.preview",
@@ -12,22 +13,25 @@ private enum TargetAppIconCache {
     ]
 
     private static var iconsByBundleID: [String: NSImage] = [:]
+    private static var order: [String] = []
 
     static func tivanoIcon() -> NSImage? {
         for bundleID in tivanoBundleIDs {
+            if let cached = cachedIcon(for: bundleID) {
+                return cached
+            }
+        }
+        for bundleID in tivanoBundleIDs {
             if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
                let icon = running.icon {
-                iconsByBundleID[bundleID] = icon
+                storeIcon(icon, for: bundleID)
                 return icon
             }
         }
         for bundleID in tivanoBundleIDs {
-            if let cached = iconsByBundleID[bundleID] {
-                return cached
-            }
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
                 let icon = NSWorkspace.shared.icon(forFile: url.path)
-                iconsByBundleID[bundleID] = icon
+                storeIcon(icon, for: bundleID)
                 return icon
             }
         }
@@ -35,26 +39,50 @@ private enum TargetAppIconCache {
     }
 
     static func applicationIcon(bundleID: String) -> NSImage? {
-        if let cached = iconsByBundleID[bundleID] {
+        if let cached = cachedIcon(for: bundleID) {
             return cached
         }
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
            let icon = running.icon {
-            iconsByBundleID[bundleID] = icon
+            storeIcon(icon, for: bundleID)
             return icon
         }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
-            iconsByBundleID[bundleID] = icon
+            storeIcon(icon, for: bundleID)
             return icon
         }
         return nil
+    }
+
+    private static func cachedIcon(for bundleID: String) -> NSImage? {
+        guard let icon = iconsByBundleID[bundleID] else { return nil }
+        touch(bundleID)
+        return icon
+    }
+
+    private static func storeIcon(_ icon: NSImage, for bundleID: String) {
+        iconsByBundleID[bundleID] = icon
+        touch(bundleID)
+        while order.count > maxEntries {
+            let oldest = order.removeFirst()
+            iconsByBundleID.removeValue(forKey: oldest)
+        }
+    }
+
+    private static func touch(_ bundleID: String) {
+        if let index = order.firstIndex(of: bundleID) {
+            order.remove(at: index)
+        }
+        order.append(bundleID)
     }
 }
 
 struct TargetAppIconView: View {
     let target: DeliveryTarget
     let size: CGFloat
+
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
         switch target {
@@ -74,7 +102,7 @@ struct TargetAppIconView: View {
                     .accessibilityHidden(true)
             }
 
-        case .application(let bundleID, _, let pasteMode):
+        case .application(let bundleID, _):
             if let icon = TargetAppIconCache.applicationIcon(bundleID: bundleID) {
                 Image(nsImage: icon)
                     .resizable()
@@ -83,15 +111,19 @@ struct TargetAppIconView: View {
                     .frame(width: size, height: size)
                     .accessibilityHidden(true)
             } else {
+                let shape = RoundedRectangle(cornerRadius: max(3.5, size * 0.24), style: .continuous)
                 ZStack {
-                    RoundedRectangle(cornerRadius: max(3.5, size * 0.24), style: .continuous)
+                    shape
                         .fill(Theme.controlFill)
                         .overlay {
-                            RoundedRectangle(cornerRadius: max(3.5, size * 0.24), style: .continuous)
-                                .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                            shape
+                                .strokeBorder(
+                                    colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                                )
                         }
 
-                    Image(systemName: pasteMode == .terminalText ? "terminal.fill" : "app.fill")
+                    Image(systemName: "app.fill")
                         .font(.system(size: max(8, size * 0.52), weight: .medium))
                         .foregroundStyle(Theme.inkSecondary)
                 }
@@ -104,21 +136,54 @@ struct TargetAppIconView: View {
 
 // MARK: - Top-Bar Compound Split Button
 
+enum DeliverySplitButtonDensity {
+    case normal
+    case medium
+    case compact
+
+    var targetNameMaxWidth: CGFloat? {
+        switch self {
+        case .normal: 112
+        case .medium: 68
+        case .compact: nil
+        }
+    }
+}
+
 struct DeliverySplitButton: View {
     @Environment(AppModel.self) private var model
 
+    let density: DeliverySplitButtonDensity
     let selectedCount: Int
     let isDisabled: Bool
+    let canCopyDraft: Bool
+    let onCopyDraft: () -> Void
     let onSend: () -> Void
 
     @State private var isPopoverPresented = false
+
+    init(
+        density: DeliverySplitButtonDensity = .normal,
+        selectedCount: Int,
+        isDisabled: Bool,
+        canCopyDraft: Bool,
+        onCopyDraft: @escaping () -> Void,
+        onSend: @escaping () -> Void
+    ) {
+        self.density = density
+        self.selectedCount = selectedCount
+        self.isDisabled = isDisabled
+        self.canCopyDraft = canCopyDraft
+        self.onCopyDraft = onCopyDraft
+        self.onSend = onSend
+    }
 
     private var selectedTarget: DeliveryTarget {
         model.preferences.selectedDeliveryTarget
     }
 
     private var showsTivanoNotReadyDot: Bool {
-        guard selectedTarget.isTivano else { return false }
+        guard !model.isMarking, selectedTarget.isTivano else { return false }
         switch model.tivano {
         case .notRunning, .unsupported:
             return true
@@ -132,67 +197,21 @@ struct DeliverySplitButton: View {
     }
 
     private var selectorHelpText: String {
-        if selectedTarget.isTivano {
-            return Theme.tivanoStatusLabel(for: model.tivano)
+        guard !model.isMarking, selectedTarget.isTivano else {
+            return String(localized: "Delivery target: \(selectedTarget.displayName)")
         }
-        return String(localized: "Delivery target: \(selectedTarget.displayName)")
+        if case .notRunning = model.tivano {
+            return String(localized: "\(selectedTarget.displayName) isn't running")
+        }
+        return Theme.tivanoStatusLabel(for: model.tivano)
     }
 
     var body: some View {
         HStack(spacing: 1.5) {
-            Button {
-                let next = !isPopoverPresented
-                isPopoverPresented = next
-                if next {
-                    Task {
-                        await model.refreshTargets()
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    TargetAppIconView(target: selectedTarget, size: 14)
-
-                    if showsTivanoNotReadyDot {
-                        Circle()
-                            .fill(Theme.statusWarning)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                    }
-
-                    MaxWidthClampLayout(maxWidth: 112) {
-                        Text(selectedTarget.displayName)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(Theme.inkPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .padding(.leading, 1)
-                }
-            }
-            .buttonStyle(
-                SplitSegmentButtonStyle(
-                    segment: .leading,
-                    role: .neutral,
-                    isActive: isPopoverPresented
-                )
-            )
-            .disabled(isSelectorDisabled)
-            .help(selectorHelpText)
-            .accessibilityLabel(Text("Delivery target: \(selectedTarget.displayName)"))
-            .anchoredPopover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
-                DeliveryTargetPopoverContent(
-                    model: model,
-                    onDismiss: { isPopoverPresented = false }
-                )
-                .environment(model)
-            }
+            selectorButton
 
             Button(action: onSend) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     if model.isSending {
                         ProgressView()
                             .controlSize(.small)
@@ -211,7 +230,8 @@ struct DeliverySplitButton: View {
                 SplitSegmentButtonStyle(
                     segment: .trailing,
                     role: .prominent,
-                    isActive: false
+                    isActive: false,
+                    isCompact: density == .compact
                 )
             )
             .keyboardShortcut(.return, modifiers: .command)
@@ -219,6 +239,78 @@ struct DeliverySplitButton: View {
             .help(String(localized: "Send to \(selectedTarget.displayName)"))
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var selectorButton: some View {
+        let base = Button {
+            let next = !isPopoverPresented
+            isPopoverPresented = next
+            if next && !model.isMarking {
+                Task {
+                    await model.refreshTargets()
+                }
+            }
+        } label: {
+            HStack(spacing: density == .compact ? 4 : 5) {
+                TargetAppIconView(target: selectedTarget, size: 14)
+
+                if showsTivanoNotReadyDot {
+                    Circle()
+                        .fill(Theme.statusWarning)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                }
+
+                if let maxWidth = density.targetNameMaxWidth {
+                    MaxWidthClampLayout(maxWidth: maxWidth) {
+                        Text(selectedTarget.displayName)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Theme.inkPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .padding(.leading, density == .compact ? 0 : 1)
+                    .fixedSize()
+            }
+        }
+        .buttonStyle(
+            SplitSegmentButtonStyle(
+                segment: .leading,
+                role: .neutral,
+                isActive: isPopoverPresented,
+                isCompact: density == .compact
+            )
+        )
+        .disabled(isSelectorDisabled)
+        .help(selectorHelpText)
+        .accessibilityLabel(Text("Delivery target: \(selectedTarget.displayName)"))
+        .anchoredPopover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
+            DeliveryTargetPopoverContent(
+                model: model,
+                selectedTarget: selectedTarget,
+                canCopyDraft: canCopyDraft,
+                onSelectTarget: { target in
+                    model.selectDeliveryTarget(target)
+                    isPopoverPresented = false
+                },
+                onCopyDraft: onCopyDraft,
+                onDismiss: { isPopoverPresented = false }
+            )
+            .environment(model)
+        }
+
+        return Group {
+            if showsTivanoNotReadyDot {
+                base.accessibilityValue(Text(Theme.tivanoStatusLabel(for: model.tivano)))
+            } else {
+                base
+            }
+        }
     }
 }
 
@@ -247,17 +339,17 @@ private enum SplitSegmentSide {
         }
     }
 
-    var leadingPadding: CGFloat {
+    func leadingPadding(isCompact: Bool) -> CGFloat {
         switch self {
-        case .leading: 9
-        case .trailing: 10
+        case .leading: isCompact ? 8 : 9
+        case .trailing: isCompact ? 9 : 10
         }
     }
 
-    var trailingPadding: CGFloat {
+    func trailingPadding(isCompact: Bool) -> CGFloat {
         switch self {
-        case .leading: 8
-        case .trailing: 12
+        case .leading: isCompact ? 7 : 8
+        case .trailing: isCompact ? 10 : 12
         }
     }
 }
@@ -266,13 +358,15 @@ private struct SplitSegmentButtonStyle: ButtonStyle {
     let segment: SplitSegmentSide
     let role: PillControlRole
     let isActive: Bool
+    let isCompact: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         SegmentBody(
             configuration: configuration,
             segment: segment,
             role: role,
-            isActive: isActive
+            isActive: isActive,
+            isCompact: isCompact
         )
     }
 
@@ -281,10 +375,12 @@ private struct SplitSegmentButtonStyle: ButtonStyle {
         let segment: SplitSegmentSide
         let role: PillControlRole
         let isActive: Bool
+        let isCompact: Bool
 
         @State private var isHovering = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
         private var activeHover: Bool {
             isHovering && isEnabled
@@ -309,7 +405,7 @@ private struct SplitSegmentButtonStyle: ButtonStyle {
             case .destructiveOnHover:
                 activeHover ? Theme.dangerSoft : Theme.controlFill
             case .dangerConfirm:
-                Theme.danger
+                Theme.dangerConfirmFill
             }
         }
 
@@ -327,7 +423,7 @@ private struct SplitSegmentButtonStyle: ButtonStyle {
         private var borderColor: Color? {
             switch role {
             case .neutral, .destructiveOnHover:
-                Theme.hairline
+                colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline
             case .prominent, .dangerConfirm:
                 nil
             }
@@ -340,14 +436,17 @@ private struct SplitSegmentButtonStyle: ButtonStyle {
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .foregroundStyle(foregroundColor)
-                .padding(.leading, segment.leadingPadding)
-                .padding(.trailing, segment.trailingPadding)
+                .padding(.leading, segment.leadingPadding(isCompact: isCompact))
+                .padding(.trailing, segment.trailingPadding(isCompact: isCompact))
                 .frame(height: 28)
                 .background(backgroundColor, in: shape)
                 .overlay {
                     if let borderColor {
                         shape
-                            .strokeBorder(borderColor, lineWidth: 0.5)
+                            .strokeBorder(
+                                borderColor,
+                                lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                            )
                     }
                 }
                 .contentShape(shape)
@@ -395,18 +494,35 @@ nonisolated private struct MaxWidthClampLayout: Layout {
 
 struct DeliveryTargetPopoverContent: View {
     let model: AppModel
+    let selectedTarget: DeliveryTarget
+    let canCopyDraft: Bool
+    let onSelectTarget: (DeliveryTarget) -> Void
+    let onCopyDraft: () -> Void
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var isOtherAppsExpanded = false
     @State private var isHoveringOtherHeader = false
 
-    private var selectedTarget: DeliveryTarget {
-        model.preferences.selectedDeliveryTarget
-    }
-
     private var tivanoDiscovered: DiscoveredTarget? {
         model.discoveredTargets.first(where: { $0.target.isTivano })
+    }
+
+    private var isTivanoRunning: Bool {
+        if tivanoDiscovered?.isRunning == true {
+            return true
+        }
+        switch model.tivano {
+        case .ready, .unsupported:
+            return true
+        case .unknown, .notRunning:
+            return false
+        }
+    }
+
+    private var showsTivano: Bool {
+        model.isTivanoInstalled || isTivanoRunning
     }
 
     private var runningAgents: [DiscoveredTarget] {
@@ -415,6 +531,10 @@ struct DeliveryTargetPopoverContent: View {
 
     private var otherRunningApps: [DiscoveredTarget] {
         model.discoveredTargets.filter { !$0.isKnownAgent && !$0.target.isTivano && $0.isRunning }
+    }
+
+    private var nothingRunning: Bool {
+        !isTivanoRunning && runningAgents.isEmpty && otherRunningApps.isEmpty
     }
 
     private var tivanoSubtitle: String {
@@ -441,15 +561,17 @@ struct DeliveryTargetPopoverContent: View {
 
     private func popoverList(scrollProxy: ScrollViewProxy?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            let tivanoTarget = tivanoDiscovered?.target ?? .tivano
-            TargetPopoverRow(
-                target: tivanoTarget,
-                title: tivanoTarget.displayName,
-                subtitle: tivanoSubtitle,
-                badge: .direct,
-                isSelected: selectedTarget.isTivano
-            ) {
-                select(tivanoTarget)
+            if showsTivano {
+                let tivanoTarget = tivanoDiscovered?.target ?? .tivano
+                TargetPopoverRow(
+                    target: tivanoTarget,
+                    title: tivanoTarget.displayName,
+                    subtitle: tivanoSubtitle,
+                    showsDirectBadge: true,
+                    isSelected: selectedTarget.isTivano
+                ) {
+                    onSelectTarget(tivanoTarget)
+                }
             }
 
             if !runningAgents.isEmpty {
@@ -457,7 +579,7 @@ struct DeliveryTargetPopoverContent: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.inkTertiary)
                     .padding(.horizontal, 8)
-                    .padding(.top, 4)
+                    .padding(.top, showsTivano ? 4 : 2)
 
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(runningAgents) { item in
@@ -468,10 +590,10 @@ struct DeliveryTargetPopoverContent: View {
                                 item.windowTitle,
                                 from: item.target.displayName
                             ),
-                            badge: Self.badge(for: item.target),
+                            showsDirectBadge: false,
                             isSelected: selectedTarget.id == item.target.id
                         ) {
-                            select(item.target)
+                            onSelectTarget(item.target)
                         }
                     }
                 }
@@ -479,11 +601,9 @@ struct DeliveryTargetPopoverContent: View {
 
             if !otherRunningApps.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(height: 0.5)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                    if showsTivano || !runningAgents.isEmpty {
+                        popoverDivider
+                    }
 
                     otherAppsDisclosureButton(scrollProxy: scrollProxy)
                         .id("otherRunningAppsHeader")
@@ -497,18 +617,50 @@ struct DeliveryTargetPopoverContent: View {
                                     item.windowTitle,
                                     from: item.target.displayName
                                 ),
-                                badge: Self.badge(for: item.target),
+                                showsDirectBadge: false,
                                 isSelected: selectedTarget.id == item.target.id
                             ) {
-                                select(item.target)
+                                onSelectTarget(item.target)
                             }
                         }
                     }
                 }
             }
+
+            if nothingRunning {
+                if showsTivano {
+                    popoverDivider
+                }
+
+                HStack(alignment: .center, spacing: 10) {
+                    Text("No target apps are running.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 8)
+
+                    Button("Copy Draft") {
+                        onDismiss()
+                        onCopyDraft()
+                    }
+                    .markodePill(.compact, role: .neutral)
+                    .disabled(!canCopyDraft)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
         }
         .padding(10)
         .frame(width: 304, alignment: .leading)
+    }
+
+    private var popoverDivider: some View {
+        Rectangle()
+            .fill(colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline)
+            .frame(height: colorSchemeContrast == .increased ? 1 : 0.5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
     }
 
     private func otherAppsDisclosureButton(scrollProxy: ScrollViewProxy?) -> some View {
@@ -567,30 +719,13 @@ struct DeliveryTargetPopoverContent: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: isHoveringOtherHeader)
         .accessibilityValue(isOtherAppsExpanded ? Text("Expanded") : Text("Collapsed"))
     }
-
-    private func select(_ target: DeliveryTarget) {
-        model.selectDeliveryTarget(target)
-        onDismiss()
-    }
-
-    private static func badge(for target: DeliveryTarget) -> TargetRowBadge? {
-        if case .application(_, _, .terminalText) = target {
-            return .terminal
-        }
-        return nil
-    }
-}
-
-private enum TargetRowBadge {
-    case direct
-    case terminal
 }
 
 private struct TargetPopoverRow: View {
     let target: DeliveryTarget
     let title: String
     let subtitle: String?
-    let badge: TargetRowBadge?
+    let showsDirectBadge: Bool
     let isSelected: Bool
     let action: () -> Void
 
@@ -612,8 +747,13 @@ private struct TargetPopoverRow: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
 
-                        if let badge {
-                            badgeView(badge)
+                        if showsDirectBadge {
+                            Text("Direct")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Theme.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Theme.accentSoft, in: Capsule(style: .continuous))
                                 .fixedSize()
                         }
                     }
@@ -654,26 +794,6 @@ private struct TargetPopoverRow: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: isHovering)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
-
-    @ViewBuilder
-    private func badgeView(_ badge: TargetRowBadge) -> some View {
-        switch badge {
-        case .direct:
-            Text("Direct")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1.5)
-                .background(Theme.accentSoft, in: Capsule(style: .continuous))
-        case .terminal:
-            Text("Terminal")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Theme.inkSecondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1.5)
-                .background(Theme.controlFill, in: Capsule(style: .continuous))
-        }
-    }
 }
 
 // MARK: - Jing-Style In-Window Confirm Delivery Sheet
@@ -685,6 +805,8 @@ struct ConfirmDeliverySheet: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let pending: PendingDelivery
+
+    @State private var isTargetPopoverPresented = false
 
     private var targetName: String {
         if let context = pending.context,
@@ -698,21 +820,27 @@ struct ConfirmDeliverySheet: View {
         pending.context?.isRunning == true
     }
 
-    private var canConfirmDelivery: Bool {
-        !pending.isInspecting && pending.context != nil && isTargetRunning && !model.isSending
+    private var hasRequiredVisibleWindow: Bool {
+        pending.target.isTivano || pending.context?.hasVisibleWindow == true
     }
 
-    private var needsAccessibilityPermission: Bool {
-        pending.target.requiresAccessibility
-            && !model.permissions.accessibilityGranted
+    private var canConfirmDelivery: Bool {
+        !pending.isInspecting
+            && pending.context != nil
             && isTargetRunning
+            && hasRequiredVisibleWindow
+            && !model.isSending
+    }
+
+    private var lacksAccessibilityPermission: Bool {
+        pending.target.requiresAccessibility && !model.permissions.accessibilityGranted
     }
 
     private var summaryText: String {
         let marksPart = pending.itemCount == 1
             ? String(localized: "1 mark")
             : String(localized: "\(pending.itemCount) marks")
-        guard pending.estimatedImageCount > 0 else {
+        guard !lacksAccessibilityPermission, pending.estimatedImageCount > 0 else {
             return marksPart
         }
         let imagesPart = pending.estimatedImageCount == 1
@@ -738,7 +866,8 @@ struct ConfirmDeliverySheet: View {
                 }
 
             cardContent
-                .padding(24)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -749,20 +878,19 @@ struct ConfirmDeliverySheet: View {
         return VStack(alignment: .leading, spacing: 14) {
             headerRow
 
-            contextTray
+            ViewThatFits(in: .vertical) {
+                sheetBodyContent
 
-            Text(summaryText)
-                .font(.system(size: 12.5).monospacedDigit())
-                .foregroundStyle(Theme.inkSecondary)
-
-            if needsAccessibilityPermission {
-                accessibilityNoticeBox
+                ScrollView(.vertical) {
+                    sheetBodyContent
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
 
             bottomActionBar
                 .padding(.top, 2)
         }
-        .padding(24)
+        .padding(22)
         .frame(width: 424)
         .background {
             ZStack {
@@ -774,7 +902,10 @@ struct ConfirmDeliverySheet: View {
                 }
             }
             .overlay {
-                cardShape.strokeBorder(Theme.hairlineStrong, lineWidth: 0.5)
+                cardShape.strokeBorder(
+                    Theme.hairlineStrong,
+                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                )
             }
         }
         .shadow(
@@ -784,17 +915,75 @@ struct ConfirmDeliverySheet: View {
         )
     }
 
-    private var headerRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            TargetAppIconView(target: pending.target, size: 32)
+    private var sheetBodyContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            contextTray
 
-            Text("Send to \(pending.target.displayName)")
-                .font(.system(size: 18, weight: .semibold))
+            Text(summaryText)
+                .font(.system(size: 12.5).monospacedDigit())
+                .foregroundStyle(Theme.inkSecondary)
+
+            if lacksAccessibilityPermission {
+                accessibilityNoticeBox
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var headerRow: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text("Send to")
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.inkPrimary)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize()
 
-            Spacer(minLength: 8)
+            Button {
+                let next = !isTargetPopoverPresented
+                isTargetPopoverPresented = next
+                if next {
+                    Task {
+                        await model.refreshTargets()
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    TargetAppIconView(target: pending.target, size: 15)
+
+                    Text(targetName)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Theme.inkSecondary)
+                        .fixedSize()
+                }
+            }
+            .markodePill(.regular, role: .neutral)
+            .disabled(model.isSending)
+            .help(String(localized: "Delivery target: \(targetName)"))
+            .accessibilityLabel(Text("Delivery target: \(targetName)"))
+            .anchoredPopover(isPresented: $isTargetPopoverPresented, arrowEdge: .bottom) {
+                DeliveryTargetPopoverContent(
+                    model: model,
+                    selectedTarget: pending.target,
+                    canCopyDraft: !model.isSending,
+                    onSelectTarget: { target in
+                        isTargetPopoverPresented = false
+                        model.changePendingTarget(target)
+                    },
+                    onCopyDraft: {
+                        Task {
+                            await model.copyPendingDraft()
+                        }
+                    },
+                    onDismiss: { isTargetPopoverPresented = false }
+                )
+                .environment(model)
+            }
+
+            Spacer(minLength: 6)
 
             MarkodeIconButton(
                 systemName: "arrow.clockwise",
@@ -824,7 +1013,7 @@ struct ConfirmDeliverySheet: View {
                         .foregroundStyle(Theme.inkSecondary)
                 }
             } else if let context = pending.context, !context.isRunning {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 7) {
                         Circle()
                             .fill(Theme.statusWarning)
@@ -837,11 +1026,17 @@ struct ConfirmDeliverySheet: View {
                             .lineLimit(1)
                     }
 
-                    Text("Open the app and select a conversation first.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .padding(.leading, 14)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Group {
+                        if pending.target.isTivano {
+                            Text("Open \(targetName) and select a conversation first.")
+                        } else {
+                            Text("Open \(targetName) and click into its chat box first — Markode pastes where the cursor is.")
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .padding(.leading, 14)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 runningContextContent(context: pending.context)
@@ -853,7 +1048,10 @@ struct ConfirmDeliverySheet: View {
         .overlay {
             if reduceTransparency || colorSchemeContrast == .increased {
                 trayShape
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .strokeBorder(
+                        colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
                     .allowsHitTesting(false)
             }
         }
@@ -885,7 +1083,7 @@ struct ConfirmDeliverySheet: View {
                                 .accessibilityHidden(true)
                             Text("No visible window detected")
                                 .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(Theme.statusWarning)
+                                .foregroundStyle(Theme.inkPrimary)
                                 .lineLimit(1)
                         }
                     } else {
@@ -907,7 +1105,7 @@ struct ConfirmDeliverySheet: View {
                             .truncationMode(.tail)
                             .help(conversationTitle)
                     }
-                } else if pending.target.pasteMode != .terminalText {
+                } else {
                     GridRow {
                         contextFieldLabel("Conversation")
 
@@ -937,9 +1135,16 @@ struct ConfirmDeliverySheet: View {
 
             deliveryBehaviorReminder
                 .font(.system(size: 11.5))
-                .foregroundStyle(Theme.inkTertiary)
-                .lineLimit(2)
+                .foregroundStyle(Theme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if isTargetRunning {
+                Button("Switch to \(targetName)") {
+                    model.activateTargetApp(pending.target)
+                }
+                .markodePill(.compact, role: .neutral)
+                .disabled(model.isSending)
+            }
         }
     }
 
@@ -954,30 +1159,34 @@ struct ConfirmDeliverySheet: View {
     private var deliveryBehaviorReminder: some View {
         switch pending.target {
         case .tivano:
-            Text("Adds to the active Tivano chat as a draft.")
-        case .application(_, _, let pasteMode):
-            switch pasteMode {
-            case .richDraft:
-                Text("Pastes into the frontmost chat window as a draft — never auto-sent.")
-            case .terminalText:
-                Text("Pastes text with image paths into the frontmost terminal — Return won't be pressed.")
-            }
+            Text("Adds to the active \(targetName) chat as a draft.")
+        case .application:
+            Text("Click into the chat box in \(targetName) first — Markode pastes where the cursor is.")
         }
     }
 
     private var accessibilityNoticeBox: some View {
         let boxShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
-        return HStack(alignment: .center, spacing: 9) {
+        return HStack(alignment: .center, spacing: 10) {
             Circle()
                 .fill(Theme.statusWarning)
                 .frame(width: 6.5, height: 6.5)
                 .accessibilityHidden(true)
 
-            Text("Automatic paste needs Accessibility access.")
+            Text("Automatic paste needs Accessibility access. Without it, only text and image file paths are copied.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
+
+            Button("Grant Access") {
+                model.permissions.requestPermission(.accessibility)
+            }
+            .markodePill(.compact, role: .neutral)
+            .disabled(model.isSending)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -985,50 +1194,26 @@ struct ConfirmDeliverySheet: View {
         .background(boxShape.fill(Theme.settingsTrayFill))
         .overlay {
             boxShape
-                .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                .strokeBorder(
+                    colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                )
                 .allowsHitTesting(false)
         }
     }
 
     private var bottomActionBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                switchToTargetButton(compact: false)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                Spacer(minLength: 8)
-
-                trailingActionButtons
-            }
-
-            HStack(spacing: 8) {
-                switchToTargetButton(compact: true)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                Spacer(minLength: 6)
-
-                trailingActionButtons
-            }
-        }
-    }
-
-    private func switchToTargetButton(compact: Bool) -> some View {
-        Button {
-            model.activateTargetApp(pending.target)
-        } label: {
-            if compact {
-                Text("Switch")
-            } else {
-                Text("Switch to \(targetName)")
-            }
-        }
-        .markodePill(.regular, role: .neutral)
-        .disabled(!isTargetRunning || model.isSending)
-        .help(String(localized: "Switch to \(targetName)"))
-    }
-
-    private var trailingActionButtons: some View {
         HStack(spacing: 8) {
+            Button("Copy Draft") {
+                Task {
+                    await model.copyPendingDraft()
+                }
+            }
+            .markodePill(.regular, role: .neutral)
+            .disabled(model.isSending)
+
+            Spacer(minLength: 8)
+
             Button("Cancel") {
                 model.cancelPendingDelivery()
             }
@@ -1036,56 +1221,50 @@ struct ConfirmDeliverySheet: View {
             .keyboardShortcut(.cancelAction)
             .disabled(model.isSending)
 
-            if needsAccessibilityPermission {
-                Button {
-                    Task {
-                        await model.confirmPendingDelivery(copyOnlyFallback: true)
-                    }
-                } label: {
-                    if model.isSending {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.75)
-                                .frame(width: 12, height: 12)
-                            Text("Copy & Open")
-                        }
-                    } else {
-                        Text("Copy & Open")
-                    }
-                }
-                .markodePill(.regular, role: .neutral)
-                .disabled(!canConfirmDelivery)
-
-                Button("Grant Access") {
-                    model.permissions.requestPermission(.accessibility)
-                }
-                .markodePill(.regular, role: .prominent)
-                .disabled(model.isSending)
-            } else {
-                Button {
-                    Task {
-                        await model.confirmPendingDelivery(copyOnlyFallback: false)
-                    }
-                } label: {
-                    if model.isSending {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.75)
-                                .frame(width: 12, height: 12)
-                            Text("Confirm & Send")
-                        }
-                    } else {
-                        Text("Confirm & Send")
-                    }
-                }
-                .markodePill(.regular, role: .prominent)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canConfirmDelivery)
-            }
+            confirmButton
         }
-        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder
+    private var confirmButton: some View {
+        if lacksAccessibilityPermission {
+            Button {
+                Task {
+                    await model.confirmPendingDelivery(copyOnlyFallback: true)
+                }
+            } label: {
+                confirmButtonLabel("Copy & Open")
+            }
+            .markodePill(.regular, role: .prominent)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!canConfirmDelivery)
+        } else {
+            Button {
+                Task {
+                    await model.confirmPendingDelivery(copyOnlyFallback: false)
+                }
+            } label: {
+                confirmButtonLabel("Confirm & Send")
+            }
+            .markodePill(.regular, role: .prominent)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!canConfirmDelivery)
+        }
+    }
+
+    @ViewBuilder
+    private func confirmButtonLabel(_ title: LocalizedStringKey) -> some View {
+        if model.isSending {
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.75)
+                    .frame(width: 12, height: 12)
+                Text(title)
+            }
+        } else {
+            Text(title)
+        }
     }
 }
 

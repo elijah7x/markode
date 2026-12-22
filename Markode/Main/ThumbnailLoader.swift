@@ -12,11 +12,17 @@ actor ThumbnailLoader {
 
     nonisolated static let shared = ThumbnailLoader()
 
+    private struct InFlightEntry {
+        let id: UUID
+        let task: Task<SendableImage?, Never>
+        var waiters: Set<UUID>
+    }
+
     private let maxEntries = 96
     private let warningMaxEntries = 24
     private var cache: [UUID: SendableImage] = [:]
     private var order: [UUID] = []
-    private var inFlight: [UUID: Task<SendableImage?, Never>] = [:]
+    private var inFlight: [UUID: InFlightEntry] = [:]
     private let memoryPressureSource: any DispatchSourceMemoryPressure
 
     init() {
@@ -29,7 +35,7 @@ actor ThumbnailLoader {
             let event = source.data
             let isCritical = event.contains(.critical)
             let isWarning = event.contains(.warning)
-            Task {
+            Task.detached(priority: .utility) {
                 await self?.handleMemoryPressure(isCritical: isCritical, isWarning: isWarning)
             }
         }
@@ -41,56 +47,106 @@ actor ThumbnailLoader {
     }
 
     func thumbnail(for id: UUID, url: URL, maxPixelSize: Int = 560) async -> LoadResult {
+        guard !Task.isCancelled else {
+            return .canceled
+        }
         if let cached = cache[id] {
             touch(id)
             return .loaded(cached)
         }
-        if let existing = inFlight[id] {
-            if let loaded = await existing.value {
-                return .loaded(loaded)
+
+        let waiterID = UUID()
+        let entryID: UUID
+        let task: Task<SendableImage?, Never>
+
+        if var existing = inFlight[id] {
+            existing.waiters.insert(waiterID)
+            inFlight[id] = existing
+            entryID = existing.id
+            task = existing.task
+        } else {
+            let newEntryID = UUID()
+            let decodeTask = Task.detached(priority: .utility) { () -> SendableImage? in
+                guard !Task.isCancelled else { return nil }
+                let image = Self.downsample(at: url, maxPixelSize: maxPixelSize)
+                guard !Task.isCancelled else { return nil }
+                return image
             }
-            return (existing.isCancelled || Task.isCancelled) ? .canceled : .failed
+            inFlight[id] = InFlightEntry(
+                id: newEntryID,
+                task: decodeTask,
+                waiters: [waiterID]
+            )
+            entryID = newEntryID
+            task = decodeTask
         }
 
-        let task = Task.detached(priority: .utility) { () -> SendableImage? in
-            guard !Task.isCancelled else { return nil }
-            let image = Self.downsample(at: url, maxPixelSize: maxPixelSize)
-            guard !Task.isCancelled else { return nil }
-            return image
-        }
-        inFlight[id] = task
-        let loaded = await task.value
-        if inFlight[id] == task {
-            inFlight[id] = nil
+        let loaded = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task.detached(priority: .utility) {
+                await self.cancelWaiter(waiterID, for: id, entryID: entryID)
+            }
         }
 
-        if task.isCancelled || Task.isCancelled {
+        completeWaiter(waiterID, for: id, entryID: entryID, loaded: loaded)
+
+        if Task.isCancelled {
             return .canceled
         }
-        guard let loaded else {
-            return .failed
+        if let loaded {
+            return .loaded(loaded)
         }
-        insert(loaded, for: id)
-        return .loaded(loaded)
+        return task.isCancelled ? .canceled : .failed
     }
 
     func evict(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
         let idSet = Set(ids)
         for id in idSet {
-            inFlight.removeValue(forKey: id)?.cancel()
+            inFlight.removeValue(forKey: id)?.task.cancel()
             cache.removeValue(forKey: id)
         }
         order.removeAll { idSet.contains($0) }
     }
 
     func removeAll() {
-        for task in inFlight.values {
-            task.cancel()
+        for entry in inFlight.values {
+            entry.task.cancel()
         }
         inFlight.removeAll()
         cache.removeAll()
         order.removeAll()
+    }
+
+    private func cancelWaiter(_ waiterID: UUID, for id: UUID, entryID: UUID) {
+        guard var entry = inFlight[id], entry.id == entryID else { return }
+        entry.waiters.remove(waiterID)
+        if entry.waiters.isEmpty {
+            inFlight.removeValue(forKey: id)
+            entry.task.cancel()
+        } else {
+            inFlight[id] = entry
+        }
+    }
+
+    private func completeWaiter(
+        _ waiterID: UUID,
+        for id: UUID,
+        entryID: UUID,
+        loaded: SendableImage?
+    ) {
+        // An evicted entry is gone from `inFlight`; its late result must not re-enter the cache.
+        guard var entry = inFlight[id], entry.id == entryID else { return }
+        if let loaded {
+            insert(loaded, for: id)
+        }
+        entry.waiters.remove(waiterID)
+        if loaded != nil || entry.waiters.isEmpty {
+            inFlight.removeValue(forKey: id)
+        } else {
+            inFlight[id] = entry
+        }
     }
 
     private func handleMemoryPressure(isCritical: Bool, isWarning: Bool) {
@@ -123,11 +179,13 @@ actor ThumbnailLoader {
     }
 
     private nonisolated static func downsample(at url: URL, maxPixelSize: Int) -> SendableImage? {
+        guard !Task.isCancelled else { return nil }
         let sourceOptions: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
         ]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
-              CGImageSourceGetCount(source) > 0
+              CGImageSourceGetCount(source) > 0,
+              !Task.isCancelled
         else {
             return nil
         }
@@ -142,7 +200,7 @@ actor ThumbnailLoader {
             source,
             0,
             thumbnailOptions as CFDictionary
-        ) else {
+        ), !Task.isCancelled else {
             return nil
         }
         return SendableImage(cgImage: cgImage)

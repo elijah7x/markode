@@ -5,40 +5,35 @@ import Testing
 @Suite
 struct DeliveryTargetTests {
     @Test
-    func agentCatalogPriorityOrderAndCounts() {
-        #expect(AgentCatalog.all.count == 25)
-
-        let guiAgents = AgentCatalog.all.filter { !$0.isTerminal }
-        let terminals = AgentCatalog.all.filter(\.isTerminal)
-        #expect(guiAgents.count == 16)
-        #expect(terminals.count == 9)
-
-        #expect(guiAgents.allSatisfy { $0.pasteMode == .richDraft })
-        #expect(terminals.allSatisfy { $0.pasteMode == .terminalText })
-
-        // GUI agents precede terminals in priority order.
-        let firstTerminalIndex = AgentCatalog.all.firstIndex(where: \.isTerminal)
-        #expect(firstTerminalIndex == 16)
-        #expect(AgentCatalog.all.first?.bundleID == "com.todesktop.230313mzl4w4u92")
+    func catalogAndLegacyTargets() throws {
+        #expect(AgentCatalog.all.count == 16)
         #expect(AgentCatalog.all.first?.displayName == "Cursor")
-        #expect(AgentCatalog.all[16].bundleID == "com.superlogical.rex")
-        #expect(AgentCatalog.all[16].displayName == "Rex")
-        #expect(AgentCatalog.all.last?.bundleID == "org.alacritty")
+        #expect(AgentCatalog.match(bundleID: "COM.TODESKTOP.230313MZL4W4U92")?.displayName == "Cursor")
+        let old = Data(#"{"kind":"application","bundleID":"com.openai.chat","displayName":"ChatGPT","pasteMode":"richDraft"}"#.utf8)
+        let target = try JSONDecoder().decode(DeliveryTarget.self, from: old)
+        #expect(target == .application(bundleID: "com.openai.chat", displayName: "ChatGPT"))
+        let encoded = try JSONEncoder().encode(target)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("pasteMode"))
+    }
+
+    @Test(arguments: [
+        "com.superlogical.rex", "COM.MITCHELLH.GHOSTTY", "com.googlecode.iterm2",
+        "com.apple.Terminal", "dev.warp.Warp-Stable", "dev.warp.Warp",
+        "com.github.wez.wezterm", "net.kovidgoyal.kitty", "org.alacritty",
+        "co.zeit.hyper", "is.tabby",
+    ])
+    func excludedTerminals(_ id: String) {
+        #expect(AgentCatalog.isTerminal(bundleID: id))
+        #expect(AgentCatalog.isExcluded(bundleID: id))
+        #expect(AgentCatalog.match(bundleID: id) == nil)
+        let old = Data(#"{"kind":"application","bundleID":"\#(id)","displayName":"Old","pasteMode":"terminalText"}"#.utf8)
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(DeliveryTarget.self, from: old)
+        }
     }
 
     @Test
-    func agentCatalogMatchCaseInsensitivityAndDefaults() {
-        let cursor = AgentCatalog.match(bundleID: "COM.TODESKTOP.230313MZL4W4U92")
-        #expect(cursor?.displayName == "Cursor")
-        #expect(cursor?.pasteMode == .richDraft)
-        #expect(cursor?.isTerminal == false)
-
-        let terminal = AgentCatalog.match(bundleID: "com.apple.terminal")
-        #expect(terminal?.bundleID == "com.apple.Terminal")
-        #expect(terminal?.displayName == "Terminal")
-        #expect(terminal?.pasteMode == .terminalText)
-        #expect(terminal?.isTerminal == true)
-
+    func catalogMatching() {
         // Both Antigravity casing variants resolve cleanly without colliding.
         #expect(AgentCatalog.match(bundleID: "com.google.antigravity")?.bundleID == "com.google.antigravity")
         #expect(AgentCatalog.match(bundleID: "com.google.Antigravity")?.bundleID == "com.google.Antigravity")
@@ -47,10 +42,6 @@ struct DeliveryTargetTests {
         #expect(AgentCatalog.match(bundleID: "com.unknown.app") == nil)
         #expect(AgentCatalog.match(bundleID: "") == nil)
 
-        #expect(AgentCatalog.defaultPasteMode(forBundleID: "com.mitchellh.ghostty") == .terminalText)
-        #expect(AgentCatalog.defaultPasteMode(forBundleID: "COM.SUPERLOGICAL.REX") == .terminalText)
-        #expect(AgentCatalog.defaultPasteMode(forBundleID: "com.anthropic.claudefordesktop") == .richDraft)
-        #expect(AgentCatalog.defaultPasteMode(forBundleID: "com.unknown.editor") == .richDraft)
     }
 
     @Test
@@ -79,35 +70,19 @@ struct DeliveryTargetTests {
         #expect(tivano.isTivano)
         #expect(tivano.displayName == "Tivano")
         #expect(tivano.bundleID == nil)
-        #expect(tivano.pasteMode == nil)
         #expect(!tivano.requiresAccessibility)
         #expect(tivano.attachmentBudget == 8)
 
         let vscode = DeliveryTarget.application(
             bundleID: "com.microsoft.VSCode",
-            displayName: "Visual Studio Code",
-            pasteMode: .richDraft
+            displayName: "Visual Studio Code"
         )
         #expect(vscode.id == "com.microsoft.vscode")
         #expect(!vscode.isTivano)
         #expect(vscode.displayName == "Visual Studio Code")
         #expect(vscode.bundleID == "com.microsoft.VSCode")
-        #expect(vscode.pasteMode == .richDraft)
         #expect(vscode.requiresAccessibility)
         #expect(vscode.attachmentBudget == 8)
-
-        let rex = DeliveryTarget.application(
-            bundleID: "com.superlogical.rex",
-            displayName: "Rex",
-            pasteMode: .terminalText
-        )
-        #expect(rex.id == "com.superlogical.rex")
-        #expect(!rex.isTivano)
-        #expect(rex.displayName == "Rex")
-        #expect(rex.bundleID == "com.superlogical.rex")
-        #expect(rex.pasteMode == .terminalText)
-        #expect(rex.requiresAccessibility)
-        #expect(rex.attachmentBudget == 0)
     }
 
     @Test
@@ -116,13 +91,7 @@ struct DeliveryTargetTests {
             .tivano,
             .application(
                 bundleID: "com.anthropic.claudefordesktop",
-                displayName: "Claude",
-                pasteMode: .richDraft
-            ),
-            .application(
-                bundleID: "com.mitchellh.ghostty",
-                displayName: "Ghostty",
-                pasteMode: .terminalText
+                displayName: "Claude"
             ),
         ]
 

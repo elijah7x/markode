@@ -23,7 +23,7 @@ nonisolated enum MarkodePermissionKind: String, CaseIterable, Identifiable, Send
         case .screenRecording:
             String(localized: "Needed to capture and mark the screen.")
         case .accessibility:
-            String(localized: "Needed to paste marked drafts into other agent apps.")
+            String(localized: "Markode needs access to paste drafts into other apps and read the target window and conversation title so you can confirm them.")
         }
     }
 

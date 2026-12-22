@@ -28,8 +28,10 @@
    - **Patch (`+0.0.1`)**: Use for bug fixes, capture/OCR/memory/performance improvements, and localized copy or visual refinements that do not add core capabilities or restructure navigation.
    - **Prereleases (`X.Y.Z-beta.N` and `X.Y.Z-preview.N`, `N >= 1` without leading zeros)**: Use before promoting to Stable `X.Y.Z` when changes touch the `ScreenCaptureKit` capture pipeline, pool/bundle storage schema, Tivano Local Control wire integration, or the in-app updater. Graduation is strictly forward-only (`X.Y.Z-beta.N < X.Y.Z-preview.N < X.Y.Z`); prereleases publish exclusively via GitHub Releases with `--prerelease` and never generate `updates.json`.
 
-3. **Monotonic positive integer build numbers (`CURRENT_PROJECT_VERSION`)**:
-   - `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) must be a positive integer without leading zeros (`[1-9][0-9]*`) that increments by `+1` for every release or prerelease build via `scripts/bump_version.py`.
+3. **Every packaged build advances the version; monotonic build numbers (`CURRENT_PROJECT_VERSION`)**:
+   - Every packaged build (local or release) moves `MARKETING_VERSION` according to the bump criteria in item 2 (`minor` for features or removals and `patch` for fixes).
+   - `CURRENT_PROJECT_VERSION` (`CFBundleVersion`) must be a positive integer without leading zeros (`[1-9][0-9]*`) that increments by `+1` on every bump via `scripts/bump_version.py`.
+   - **Build-only exception**: Raising only `CURRENT_PROJECT_VERSION` (`python3 scripts/bump_version.py build`) without moving the version is allowed **solely** to rebuild the same unreleased version after a failed packaging or notarization attempt.
    - **Cross-branch convergence**: When prerelease builds advance `CURRENT_PROJECT_VERSION` on a branch, `main` must advance past the highest prerelease build number before cutting Stable so strict `(version, build)` monotonicity holds across channels and Git tags.
 
 4. **Git tag conventions and artifact naming**:
@@ -41,7 +43,7 @@
 
 5. **Single bump tool (`scripts/bump_version.py`)**:
    - Replace `scripts/set_version.py` with `scripts/bump_version.py` as the single deterministic tool for updating `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` (keeping `MARKODE_RELEASE_VERSION: "$(MARKETING_VERSION)"`).
-   - Supports actions `patch`, `minor`, `major`, `build`, or an explicit `<X.Y.Z>`, along with `--build <N>`, `--show`, `--dry-run`, and `--skip-git-tag-check`.
+   - Supports actions `patch`, `minor`, `major`, `build` (reserved solely for rebuilding the same unreleased version after a failed packaging or notarization), or an explicit `<X.Y.Z>`, along with `--build <N>`, `--show`, `--dry-run`, and `--skip-git-tag-check`.
 
 6. **Hard upfront release guards (`scripts/release.sh` and `scripts/make_update_feed.py`)**:
    - `scripts/release.sh` provides `--check-only` for preflight verification and executes the same upfront guards for `all`, `all --no-wait`, and `--skip-notarize` before archiving, signing, or submitting to Apple notarization:

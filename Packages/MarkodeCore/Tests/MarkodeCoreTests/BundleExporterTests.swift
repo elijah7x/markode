@@ -100,13 +100,13 @@ struct BundleExporterTests {
         #expect(promptOnDisk == exported.promptText)
         #expect(
             exported.promptText.hasSuffix(
-                "3 images attached. What each shows, windows, positions, nearby text and all image paths: `\(annotationsURL.path)`"
+                "3 images attached. What each shows, windows, positions, text in the marked area and all image paths: `\(annotationsURL.path)`"
             )
         )
         #expect(!exported.promptText.contains("Submit"))
 
         let annotationsOnDisk = try String(contentsOf: annotationsURL, encoding: .utf8)
-        #expect(annotationsOnDisk.contains("Nearby text: Submit"))
+        #expect(annotationsOnDisk.contains("Text in the marked area: Submit"))
 
         let manifestData = try Data(contentsOf: manifestURL)
         let manifestJSON = try #require(
@@ -248,7 +248,7 @@ struct BundleExporterTests {
         #expect(exported.promptText == promptOnDisk)
         #expect(
             exported.promptText.hasSuffix(
-                "8 images attached. What each shows, windows, positions, nearby text and all image paths: `\(annotationsURL.path)`"
+                "8 images attached. What each shows, windows, positions, text in the marked area and all image paths: `\(annotationsURL.path)`"
             )
         )
     }
@@ -413,5 +413,146 @@ struct BundleExporterTests {
         #expect(manifestImages.map { $0["file"] as? String } == ["overview-1.png", "crop-1.png", "crop-2.png"])
         #expect(exported.attachmentURLs.map(\.lastPathComponent) == ["overview-1.png", "crop-1.png", "crop-2.png"])
         #expect(exported.imageURLs.map(\.lastPathComponent) == ["overview-1.png", "crop-1.png", "crop-2.png"])
+    }
+
+    private func posixMode(of url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        let permissions = try #require(attributes[.posixPermissions] as? NSNumber)
+        return permissions.intValue & 0o777
+    }
+
+    @Test
+    func exportAppliesRestrictivePermissionsToFoldersAndFiles() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("markode-export-perms-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let store = try FragmentStore(root: root)
+        // Loosen bundles/ beforehand to verify BundleExporter tightens existing folders to 0700.
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.bundlesDirectory.path)
+
+        let frameImage = try makeSolidImage(width: 400, height: 300)
+        let framePNG = try #require(ImageRendering.pngData(frameImage))
+        let session = CaptureSession(
+            frontmostApp: AppContext(name: "DemoApp", bundleID: "dev.tivano.Demo"),
+            frameSize: PixelSize(width: 400, height: 300),
+            scale: 2.0,
+            windows: []
+        )
+        let rect = PixelRect(x: 40, y: 40, width: 80, height: 60)
+        let crop = try #require(ImageRendering.crop(frameImage, to: rect, padding: 10))
+        let cropPNG = try #require(ImageRendering.pngData(crop))
+        let fragment = try await store.addFragment(
+            in: session,
+            framePNG: framePNG,
+            rect: rect,
+            note: "Annotated",
+            window: nil,
+            region: .center,
+            nearbyText: [],
+            cropPNG: cropPNG,
+            annotations: [.arrow(from: PixelPoint(x: 50, y: 50), to: PixelPoint(x: 110, y: 90))]
+        )
+        // Loosen stored crop.png to verify the bundle copy still gets 0600.
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: store.cropURL(for: fragment.id).path)
+
+        let plan = DeliveryPlan.make(fragments: [fragment], sessions: [session], attachmentBudget: 8)
+        let exported = try await BundleExporter.export(
+            plan,
+            store: store,
+            language: .en,
+            now: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+
+        #expect(try posixMode(of: store.bundlesDirectory) == 0o700)
+        #expect(try posixMode(of: exported.directory) == 0o700)
+
+        let expectedFiles = [
+            "overview-1.png",
+            "crop-1.png",
+            "crop-1.raw.png",
+            "annotations.md",
+            "prompt.md",
+            "manifest.json",
+        ]
+        for fileName in expectedFiles {
+            let url = exported.directory.appendingPathComponent(fileName, isDirectory: false)
+            #expect(fm.fileExists(atPath: url.path))
+            #expect(try posixMode(of: url) == 0o600)
+        }
+    }
+
+    @Test
+    func exportMultipleSessionsWithAnnotatedItemsProducesAllOverviewsAndRawCrops() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("markode-export-multi-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try FragmentStore(root: root)
+        let frame1 = try makeSolidImage(width: 300, height: 200)
+        let frame2 = try makeSolidImage(width: 400, height: 300)
+        let frame1PNG = try #require(ImageRendering.pngData(frame1))
+        let frame2PNG = try #require(ImageRendering.pngData(frame2))
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let s1 = CaptureSession(
+            createdAt: t0,
+            frontmostApp: AppContext(name: "AppOne", bundleID: "dev.tivano.One"),
+            frameSize: PixelSize(width: 300, height: 200),
+            scale: 1.0,
+            windows: []
+        )
+        let s2 = CaptureSession(
+            createdAt: t0.addingTimeInterval(10),
+            frontmostApp: AppContext(name: "AppTwo", bundleID: "dev.tivano.Two"),
+            frameSize: PixelSize(width: 400, height: 300),
+            scale: 2.0,
+            windows: []
+        )
+
+        let r1 = PixelRect(x: 20, y: 20, width: 60, height: 40)
+        let r2 = PixelRect(x: 80, y: 80, width: 80, height: 60)
+        let crop1 = try #require(ImageRendering.crop(frame1, to: r1, padding: 8))
+        let c1PNG = try #require(ImageRendering.pngData(crop1))
+        let crop2 = try #require(ImageRendering.crop(frame2, to: r2, padding: 8))
+        let c2PNG = try #require(ImageRendering.pngData(crop2))
+
+        let f1 = try await store.addFragment(
+            in: s1,
+            framePNG: frame1PNG,
+            rect: r1,
+            note: "First session",
+            window: nil,
+            region: .topLeft,
+            nearbyText: [],
+            cropPNG: c1PNG,
+            annotations: [.rect(PixelRect(x: 24, y: 24, width: 20, height: 12))],
+            createdAt: t0.addingTimeInterval(1)
+        )
+        let f2 = try await store.addFragment(
+            in: s2,
+            framePNG: frame2PNG,
+            rect: r2,
+            note: "Second session",
+            window: nil,
+            region: .center,
+            nearbyText: [],
+            cropPNG: c2PNG,
+            annotations: [.arrow(from: PixelPoint(x: 90, y: 90), to: PixelPoint(x: 150, y: 120))],
+            createdAt: t0.addingTimeInterval(11)
+        )
+
+        let plan = DeliveryPlan.make(fragments: [f1, f2], sessions: [s1, s2], attachmentBudget: 8)
+        let exported = try await BundleExporter.export(plan, store: store, language: .en, now: t0.addingTimeInterval(60))
+
+        let fm = FileManager.default
+        for name in ["overview-1.png", "overview-2.png", "crop-1.png", "crop-1.raw.png", "crop-2.png", "crop-2.raw.png"] {
+            #expect(fm.fileExists(atPath: exported.directory.appendingPathComponent(name).path))
+        }
+
+        // Deleting a fragment removes the exported bundle whose manifest references it.
+        try await store.delete([f1.id])
+        #expect(!fm.fileExists(atPath: exported.directory.path))
     }
 }

@@ -3,12 +3,45 @@ import AppUpdateKit
 import MarkodeCore
 import SwiftUI
 
+private nonisolated struct NotesSource: Equatable, Sendable {
+    let raw: String?
+    let language: String
+    var installedVersion: String?
+
+    @concurrent
+    func parse() async -> ParsedNotes {
+        let text: String?
+        if let installedVersion {
+            text = ReleaseNotesDigest.resolvedNotes(
+                remoteNotes: raw,
+                bundledChangelog: MarkodeUpdates.bundledChangelogText(),
+                versionText: installedVersion,
+                languageCode: language
+            )
+        } else {
+            text = ReleaseNotesDigest.selectedNotes(raw, languageCode: language)
+        }
+        return ParsedNotes(source: self, text: text ?? "", digest: ReleaseNotesDigest.parse(text))
+    }
+}
+
+private nonisolated struct ParsedNotes: Sendable {
+    let source: NotesSource
+    let text: String
+    let digest: ReleaseNotesDigest
+}
+
 /// Native Colophon About settings page: live update header, unified full-width release notes
 /// stream, merged update preferences tray, and credits & licenses tray.
 struct UpdatesSettingsSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isWindowVisible = false
+    @State private var installed: ParsedNotes?
+    @State private var incoming: ParsedNotes?
 
     private let checker = MarkodeUpdates.checker
     private let updater = MarkodeUpdates.updater
@@ -43,18 +76,14 @@ struct UpdatesSettingsSection: View {
 
     var body: some View {
         let availableUpdate = activeAvailableUpdate
-        let availableNotes = availableUpdate.flatMap {
-            ReleaseNotesDigest.selectedNotes($0.feed.notes, languageCode: preferredLanguageCode)
-        } ?? ""
-        let availableDigest = ReleaseNotesDigest.parse(availableNotes)
-        let hasAvailableNotes = availableUpdate != nil
-            && (!availableDigest.isEmpty || !availableNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-        let currentNotes = resolvedInstalledNotes ?? ""
-        let currentDigest = ReleaseNotesDigest.parse(currentNotes)
-        let hasCurrentNotes = !currentDigest.isEmpty
-            || !currentNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
+        let availableSource = NotesSource(raw: availableUpdate?.feed.notes, language: preferredLanguageCode)
+        let installedSource = NotesSource(
+            raw: storedInstalledNotes, language: preferredLanguageCode, installedVersion: installedVersionText
+        )
+        let current = installed?.source == installedSource ? installed : nil
+        let available = incoming?.source == availableSource ? incoming : nil
+        let hasCurrentNotes = current?.text.isEmpty == false
+        let hasAvailableNotes = available?.text.isEmpty == false
         let isDisplayingInstalledNotes = hasCurrentNotes && (!hasAvailableNotes || showingInstalledNotes)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -64,12 +93,12 @@ struct UpdatesSettingsSection: View {
                 if hasAvailableNotes || hasCurrentNotes {
                     releaseNotesTray(
                         availableUpdate: availableUpdate,
-                        currentNotes: currentNotes,
+                        currentNotes: current?.text ?? "",
                         hasCurrentNotes: hasCurrentNotes,
-                        currentDigest: currentDigest,
-                        availableNotes: availableNotes,
+                        currentDigest: current?.digest ?? ReleaseNotesDigest(sections: []),
+                        availableNotes: available?.text ?? "",
                         hasAvailableNotes: hasAvailableNotes,
-                        availableDigest: availableDigest
+                        availableDigest: available?.digest ?? ReleaseNotesDigest(sections: [])
                     )
                 }
 
@@ -78,6 +107,17 @@ struct UpdatesSettingsSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(UpdateWindowVisibility(isVisible: $isWindowVisible))
+        .task(id: installedSource) {
+            guard installed?.source != installedSource else { return }
+            let result = await installedSource.parse()
+            if !Task.isCancelled { installed = result }
+        }
+        .task(id: availableSource) {
+            guard incoming?.source != availableSource else { return }
+            let result = await availableSource.parse()
+            if !Task.isCancelled { incoming = result }
+        }
         .onAppear {
             if activeAvailableUpdate != nil || matchingJustUpdatedNotice != nil {
                 isReleaseNotesExpanded = true
@@ -174,7 +214,7 @@ struct UpdatesSettingsSection: View {
                     Text(verbatim: updater.phase.localizedStatusText ?? String(localized: "Installing update…"))
                         .foregroundStyle(Theme.inkSecondary)
                         .lineLimit(1)
-                    AboutIndeterminateSlimProgressBar()
+                    AboutIndeterminateSlimProgressBar(isWindowVisible: isWindowVisible)
                         .frame(maxWidth: 180)
                 }
             } else if let ready = readyUpdate, newerAvailableUpdate == nil {
@@ -212,26 +252,18 @@ struct UpdatesSettingsSection: View {
                     color: ColophonTheme.statusSuccess,
                     text: String(localized: "Updated to \(cleanedVersionString(notice.version))")
                 )
-            } else if checker.state == .upToDate {
-                if let lastCheckedAt = checker.lastCheckedAt {
+            } else if let lastCheckedAt = checker.lastCheckedAt {
+                if isWindowVisible {
                     TimelineView(.everyMinute) { context in
-                        let checked = checkedRelativeText(for: lastCheckedAt, relativeTo: context.date)
-                        let upToDate = String(localized: "Up to date")
-                        Text(verbatim: "\(upToDate) · \(checked)")
-                            .foregroundStyle(Theme.inkSecondary)
-                            .lineLimit(1)
+                        lastCheckLabel(lastCheckedAt, relativeTo: context.date)
                     }
                 } else {
-                    Text("Up to date")
-                        .foregroundStyle(Theme.inkSecondary)
-                        .lineLimit(1)
+                    lastCheckLabel(lastCheckedAt, relativeTo: .now)
                 }
-            } else if let lastCheckedAt = checker.lastCheckedAt {
-                TimelineView(.everyMinute) { context in
-                    Text(verbatim: checkedRelativeText(for: lastCheckedAt, relativeTo: context.date))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .lineLimit(1)
-                }
+            } else if checker.state == .upToDate {
+                Text("Up to date")
+                    .foregroundStyle(Theme.inkSecondary)
+                    .lineLimit(1)
             } else {
                 Text("Not checked yet")
                     .foregroundStyle(Theme.inkSecondary)
@@ -266,6 +298,14 @@ struct UpdatesSettingsSection: View {
         return parts.joined(separator: " · ")
     }
 
+    private func lastCheckLabel(_ date: Date, relativeTo now: Date) -> some View {
+        let checked = checkedRelativeText(for: date, relativeTo: now)
+        let prefix = checker.state == .upToDate ? String(localized: "Up to date") + " · " : ""
+        return Text(verbatim: prefix + checked)
+            .foregroundStyle(Theme.inkSecondary)
+            .lineLimit(1)
+    }
+
     private func checkedRelativeText(for lastCheckedAt: Date, relativeTo now: Date) -> String {
         if now.timeIntervalSince(lastCheckedAt) < 60 {
             return String(localized: "Checked just now")
@@ -279,7 +319,7 @@ struct UpdatesSettingsSection: View {
     private var actionSlot: some View {
         if let ready = readyUpdate, let newer = newerAvailableUpdate {
             HStack(spacing: 8) {
-                VersionActionCapsuleButton("Restart now", isProminent: false) {
+                VersionActionCapsuleButton("Restart now", isProminent: true) {
                     model.installUpdateNow()
                 }
                 .help(Text(verbatim: String(localized: "Installs Markode \(ready.version.releaseVersionString) and relaunches")))
@@ -310,13 +350,20 @@ struct UpdatesSettingsSection: View {
                 ) {
                     Task { await checker.checkNow() }
                 }
-                VersionActionCapsuleButton(
-                    updater.phase.localizedErrorMessage != nil ? "Retry download" : "Download update",
-                    isProminent: true
-                ) {
-                    model.prepareAvailableUpdate()
+                if case .failed(.destinationNotWritable) = updater.phase {
+                    // Downloading again cannot help: Markode may not replace itself in this folder.
+                    VersionActionCapsuleButton("Open Download Page", isProminent: true) {
+                        NSWorkspace.shared.open(MarkodeUpdates.releasesURL)
+                    }
+                } else {
+                    VersionActionCapsuleButton(
+                        updater.phase.localizedErrorMessage != nil ? "Retry download" : "Download update",
+                        isProminent: true
+                    ) {
+                        model.prepareAvailableUpdate()
+                    }
+                    .help(Text(verbatim: String(localized: "Downloads Markode \(update.version.releaseVersionString)")))
                 }
-                .help(Text(verbatim: String(localized: "Downloads Markode \(update.version.releaseVersionString)")))
             }
         } else if case .downloading(let fraction) = updater.phase {
             let clamped = min(max(fraction, 0), 1)
@@ -495,11 +542,11 @@ struct UpdatesSettingsSection: View {
         @Bindable var preferences = model.preferences
         let autoSummary = preferences.autoUpdateEnabled
             ? String(localized: "Automatic updates")
-            : String(localized: "Manual install")
+            : String(localized: "Manual checks")
         let summary = "\(autoSummary) · \(preferences.updateChannel.displayName)"
         let autoDetailKey: LocalizedStringKey = preferences.autoUpdateEnabled
-            ? "Downloads new versions in the background and installs them while you're away."
-            : "Still checks for updates in the background; you choose when to download and install."
+            ? "Markode checks for updates shortly after launch and every few hours."
+            : "Markode only checks for updates when you ask."
 
         return ColophonMistDisclosureTray(
             title: String(localized: "Update preferences"),
@@ -520,6 +567,12 @@ struct UpdatesSettingsSection: View {
                             .font(.system(size: 12, weight: .regular))
                             .foregroundStyle(Theme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        if preferences.autoUpdateEnabled {
+                            Text("Downloads new versions in the background and installs them while you're away.")
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundStyle(Theme.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
 
                     Spacer(minLength: 12)
@@ -537,6 +590,13 @@ struct UpdatesSettingsSection: View {
                             .foregroundStyle(Theme.inkPrimary)
                         Spacer(minLength: 12)
                         UpdateChannelSegmentControl(selection: $preferences.updateChannel)
+                            .overlay {
+                                if contrast == .increased {
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(Theme.inkSecondary, lineWidth: 1)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                             .disabled(isUpdaterBusy)
                             .accessibilityLabel(Text("Update channel"))
                     }
@@ -655,15 +715,6 @@ struct UpdatesSettingsSection: View {
         return nil
     }
 
-    private var resolvedInstalledNotes: String? {
-        ReleaseNotesDigest.resolvedNotes(
-            remoteNotes: storedInstalledNotes,
-            bundledChangelog: MarkodeUpdates.bundledChangelogText(),
-            versionText: installedVersionText,
-            languageCode: preferredLanguageCode
-        )
-    }
-
     private func cleanedVersionString(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
@@ -681,6 +732,44 @@ struct UpdatesSettingsSection: View {
 
     private static func formattedByteCount(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+// Track the actual hosting window, including capture, minimization and full occlusion.
+private struct UpdateWindowVisibility: NSViewRepresentable {
+    @Binding var isVisible: Bool
+
+    func makeNSView(context: Context) -> Observer {
+        let observer = Observer()
+        observer.visibility = $isVisible
+        return observer
+    }
+
+    func updateNSView(_ nsView: Observer, context: Context) {
+        nsView.visibility = $isVisible
+    }
+
+    final class Observer: NSView {
+        var visibility: Binding<Bool>?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+            if let window {
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(refresh(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: window
+                )
+            }
+            refresh(nil)
+        }
+
+        @objc private func refresh(_ notification: Notification?) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let visible = window?.isVisible == true && window?.occlusionState.contains(.visible) == true
+                if visibility?.wrappedValue != visible { visibility?.wrappedValue = visible }
+            }
+        }
     }
 }
 
@@ -715,12 +804,13 @@ private struct AboutSlimProgressBar: View {
 }
 
 private struct AboutIndeterminateSlimProgressBar: View {
+    let isWindowVisible: Bool
     var trackHeight: CGFloat = 3
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || !isWindowVisible)) { timeline in
             let phase = reduceMotion
                 ? 0.35
                 : (timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6)) / 1.6
@@ -779,7 +869,7 @@ private struct VersionActionCapsuleButton: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(
                     isProminent
-                        ? Color.white
+                        ? Theme.onAccent
                         : Theme.inkPrimary.opacity(activeHover ? 1.0 : 0.92)
                 )
                 .padding(.horizontal, isProminent ? 14 : 13)
@@ -787,10 +877,7 @@ private struct VersionActionCapsuleButton: View {
                 .background {
                     if isProminent {
                         shape
-                            .fill(Theme.accent)
-                            .overlay {
-                                shape.fill(activeHover ? Color.white.opacity(0.10) : .clear)
-                            }
+                            .fill(activeHover ? Theme.accentHover : Theme.accent)
                     } else {
                         shape
                             .fill(activeHover ? Theme.controlHover : Theme.controlFill)

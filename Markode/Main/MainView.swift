@@ -18,10 +18,10 @@ struct MainView: View {
     @State private var hasAppeared = false
     @State private var confirmDeleteSelection = false
     @State private var idsPendingDelete: [UUID] = []
-    @State private var isHoveringActions = false
     @State private var groupVisibleLimits: [Date: Int] = [:]
     @State private var stagedExpansionOverrides: [Date: Bool] = [:]
     @State private var deliveredExpansionOverrides: [Date: Bool] = [:]
+    @State private var cardActions = FragmentCardActions()
 
     private var isShowingOverlay: Bool {
         model.isShowingSettings || model.isShowingHushwood
@@ -52,10 +52,14 @@ struct MainView: View {
         return !ids.isEmpty && ids.isSubset(of: selection)
     }
 
-    private var settingsBadgeColor: Color? {
+    private var missingRequiredPermission: Bool {
         let missingRequiredAccessibility = model.preferences.selectedDeliveryTarget.requiresAccessibility
             && !model.permissions.accessibilityGranted
-        if !model.permissions.screenRecordingGranted || missingRequiredAccessibility {
+        return !model.permissions.screenRecordingGranted || missingRequiredAccessibility
+    }
+
+    private var settingsBadgeColor: Color? {
+        if missingRequiredPermission {
             return Theme.statusWarning
         }
         if model.hasAvailableUpdate {
@@ -64,11 +68,33 @@ struct MainView: View {
         return nil
     }
 
+    private var settingsBadgeAccessibilityText: String? {
+        if missingRequiredPermission {
+            return String(localized: "Permission needed")
+        }
+        if model.hasAvailableUpdate {
+            return String(localized: "Update available")
+        }
+        return nil
+    }
+
+    private var canAdvertiseShortcut: Bool {
+        model.preferences.hotkeyEnabled && !model.hotkeyRegistrationFailed
+    }
+
     private var captureButtonHelp: String {
-        if model.preferences.hotkeyEnabled {
+        if canAdvertiseShortcut {
             String(localized: "New Capture (\(model.preferences.hotkey.displayString))")
         } else {
             String(localized: "New Capture")
+        }
+    }
+
+    private var deleteConfirmationTitle: String {
+        if idsPendingDelete.count == 1 {
+            String(localized: "Delete this mark?")
+        } else {
+            String(localized: "Delete \(idsPendingDelete.count) selected marks?")
         }
     }
 
@@ -79,15 +105,13 @@ struct MainView: View {
             Theme.canvas
                 .ignoresSafeArea()
 
-            ZStack {
-                workspaceDetail
-                    .opacity(isShowingOverlay ? 0 : 1)
-                    .allowsHitTesting(!isShowingOverlay)
-                    .accessibilityHidden(isShowingOverlay)
-
+            Group {
                 if isShowingOverlay {
                     SettingsView()
-                        .transition(.opacity)
+                        .transition(reduceMotion ? .identity : .opacity)
+                } else {
+                    workspaceDetail
+                        .transition(reduceMotion ? .identity : .opacity)
                 }
             }
             .blur(radius: isShowingConfirm ? 14 : 0)
@@ -98,11 +122,6 @@ struct MainView: View {
 
             if let pending = model.pendingDelivery {
                 ConfirmDeliverySheet(pending: pending)
-                    .overlay(alignment: .top) {
-                        WindowDragArea()
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                    }
                     .transition(reduceMotion ? .identity : .opacity)
                     .zIndex(20)
             }
@@ -113,33 +132,42 @@ struct MainView: View {
                 noticePill(notice)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(
+                        reduceMotion
+                            ? .identity
+                            : .move(edge: .bottom).combined(with: .opacity)
+                    )
             }
         }
-        .animation(.easeOut(duration: 0.14), value: isShowingOverlay)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isShowingOverlay)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: isShowingConfirm)
-        .animation(.snappy(duration: 0.2), value: model.notice)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: model.notice)
         .frame(minWidth: 640, minHeight: 460)
         .ignoresSafeArea()
         .onAppear {
+            bindCardActions()
             model.permissions.refreshStatuses()
             syncInitialSelection()
-            Task {
-                await model.refreshTargets()
-            }
-            if model.pendingDelivery != nil {
-                model.refreshPendingDeliveryContext()
+            if !model.isMarking {
+                Task {
+                    await model.refreshTargets()
+                }
+                if model.pendingDelivery != nil {
+                    model.refreshPendingDeliveryContext()
+                }
             }
         }
-        .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-        ) { _ in
-            model.permissions.refreshStatuses()
-            Task {
+        .task(id: model.isMarking) {
+            guard !model.isMarking else { return }
+            for await _ in NotificationCenter.default.notifications(
+                named: NSApplication.didBecomeActiveNotification
+            ) {
+                guard !Task.isCancelled, !model.isMarking else { break }
+                model.permissions.refreshStatuses()
                 await model.refreshTargets()
-            }
-            if model.pendingDelivery != nil {
-                model.refreshPendingDeliveryContext()
+                if model.pendingDelivery != nil {
+                    model.refreshPendingDeliveryContext()
+                }
             }
         }
         .onChange(of: model.isShowingSettings) { _, _ in
@@ -158,7 +186,7 @@ struct MainView: View {
             selection.formIntersection(visibleIDSet)
         }
         .confirmationDialog(
-            "Delete \(idsPendingDelete.count) selected marks?",
+            Text(deleteConfirmationTitle),
             isPresented: $confirmDeleteSelection,
             titleVisibility: .visible
         ) {
@@ -173,7 +201,11 @@ struct MainView: View {
                 idsPendingDelete = []
             }
         } message: {
-            Text("This removes the selected marks and their saved screenshots from Markode.")
+            if idsPendingDelete.count == 1 {
+                Text("This removes the mark, its saved screenshots, and any exported copies containing it from Markode.")
+            } else {
+                Text("This removes the selected marks, their saved screenshots, and any exported copies containing them from Markode.")
+            }
         }
     }
 
@@ -181,7 +213,6 @@ struct MainView: View {
         let fragments = visibleFragments
         let groups = buildDayGroups(from: fragments, status: selectedStatus)
         let sections = batchedSections(from: groups)
-        let selectedCount = selection.intersection(visibleIDSet).count
 
         return VStack(spacing: 0) {
             workspaceHeader
@@ -207,8 +238,12 @@ struct MainView: View {
                                     isExpanded: section.isExpanded,
                                     allSelected: isGroupFullySelected(section.group),
                                     onToggleExpand: {
-                                        withAnimation(.easeOut(duration: 0.16)) {
+                                        if reduceMotion {
                                             toggleGroup(section.group, at: section.groupIndex)
+                                        } else {
+                                            withAnimation(.easeOut(duration: 0.16)) {
+                                                toggleGroup(section.group, at: section.groupIndex)
+                                            }
                                         }
                                     },
                                     onToggleSelectGroup: {
@@ -224,13 +259,13 @@ struct MainView: View {
                                             spacing: 14
                                         ) {
                                             ForEach(section.visibleItems) { fragment in
-                                                fragmentCardView(for: fragment, selectedCount: selectedCount)
+                                                fragmentCardView(for: fragment)
                                             }
                                         }
                                     case .list:
                                         LazyVStack(spacing: 6) {
                                             ForEach(section.visibleItems) { fragment in
-                                                fragmentCardView(for: fragment, selectedCount: selectedCount)
+                                                fragmentCardView(for: fragment)
                                             }
                                         }
                                     }
@@ -254,84 +289,182 @@ struct MainView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 24)
                 }
-                .mask(topEdgeFadeMask)
+                .overlay(alignment: .top) {
+                    LinearGradient(
+                        colors: [Theme.canvas, Theme.canvas.opacity(0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 10)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func fragmentCardView(for fragment: Fragment, selectedCount: Int) -> some View {
+    private func fragmentCardView(for fragment: Fragment) -> some View {
         FragmentCard(
             fragment: fragment,
             session: model.session(for: fragment.sessionID),
             layout: model.preferences.workspaceLayout,
-            isSelected: selectionBinding(for: fragment.id),
-            selectedCount: selectedCount,
-            onToggleStatus: {
-                let id = fragment.id
-                let nextStatus: FragmentStatus = fragment.status == .staged ? .delivered : .staged
-                Task {
-                    await model.setStatus([id], to: nextStatus)
-                }
-            },
-            onDeleteSelected: {
-                idsPendingDelete = selectedIDsInPoolOrder
-                confirmDeleteSelection = true
-            }
+            isSelected: selection.contains(fragment.id),
+            actions: cardActions
         )
     }
 
     private var workspaceHeader: some View {
         let selectedIDs = selectedIDsInPoolOrder
         let selectedCount = selectedIDs.count
-        let actionsDisabled = model.isSending || (selectedCount == 0 && model.lastBundle == nil)
 
-        return HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                MarkodeSegmentedControl(
-                    selection: $selectedStatus,
-                    options: [.staged, .delivered]
-                ) { status in
-                    statusSegmentLabel(for: status)
+        return HStack(spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                headerBarContent(
+                    density: .normal,
+                    selectedIDs: selectedIDs,
+                    selectedCount: selectedCount
+                )
+                headerBarContent(
+                    density: .medium,
+                    selectedIDs: selectedIDs,
+                    selectedCount: selectedCount
+                )
+                headerBarContent(
+                    density: .compact,
+                    selectedIDs: selectedIDs,
+                    selectedCount: selectedCount
+                )
+            }
+            .frame(maxWidth: .infinity)
+
+            ActionsMenuButton(
+                hasSelection: selectedCount > 0,
+                hasLastBundle: model.lastBundle != nil,
+                isSending: model.isSending,
+                onCopyDraft: {
+                    Task {
+                        await model.copyDraft(selectedIDs)
+                    }
+                },
+                onRevealImages: {
+                    Task {
+                        await model.revealImages(selectedIDs)
+                    }
+                },
+                onMarkStaged: {
+                    Task {
+                        await model.setStatus(selectedIDs, to: .staged)
+                    }
+                },
+                onMarkDelivered: {
+                    Task {
+                        await model.setStatus(selectedIDs, to: .delivered)
+                    }
+                },
+                onRevealLastBundle: {
+                    if let bundle = model.lastBundle {
+                        NSWorkspace.shared.activateFileViewerSelecting([bundle.directory])
+                    }
+                },
+                onDelete: {
+                    requestDelete(selectedIDs)
                 }
-                .layoutPriority(2)
+            )
+            .fixedSize()
 
-                if !visibleFragments.isEmpty {
+            settingsButton
+                .fixedSize()
+        }
+        .padding(.leading, 88)
+        .padding(.trailing, 16)
+        .frame(height: 52)
+        .background(WindowDragArea())
+    }
+
+    private func headerBarContent(
+        density: DeliverySplitButtonDensity,
+        selectedIDs: [UUID],
+        selectedCount: Int
+    ) -> some View {
+        let spacing: CGFloat = density == .compact ? 6 : 8
+
+        return HStack(spacing: spacing) {
+            switch density {
+            case .normal:
+                HStack(spacing: 8) {
+                    statusSegmentedControl
+                    if !visibleFragments.isEmpty {
+                        selectedCountLabel(selectedCount)
+                        selectAllToggleButton
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+            case .medium:
+                HStack(spacing: 8) {
+                    statusSegmentedControl
+                    if !visibleFragments.isEmpty {
+                        selectAllToggleButton
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+            case .compact:
+                if visibleFragments.isEmpty {
+                    statusSegmentedControl
+                        .fixedSize(horizontal: true, vertical: false)
+                } else {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
-                            selectedCountLabel(selectedCount)
+                        HStack(spacing: 6) {
+                            statusSegmentedControl
                             selectAllToggleButton
                         }
                         .fixedSize(horizontal: true, vertical: false)
 
-                        selectAllToggleButton
+                        statusSegmentedControl
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: spacing)
 
-            HStack(spacing: 8) {
-                Button(action: onStartCapture) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "viewfinder")
-                            .font(.system(size: 11.5, weight: .medium))
+            HStack(spacing: spacing) {
+                if density == .compact {
+                    CompactCaptureIconButton(
+                        help: captureButtonHelp,
+                        action: onStartCapture
+                    )
+                    .disabled(model.isMarking)
+                } else {
+                    Button(action: onStartCapture) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "viewfinder")
+                                .font(.system(size: 11.5, weight: .medium))
 
-                        Text("New Capture")
+                            Text("New Capture")
+                        }
                     }
+                    .markodePill(.regular, role: .neutral)
+                    .disabled(model.isMarking)
+                    .help(captureButtonHelp)
                 }
-                .markodePill(.regular, role: .neutral)
-                .disabled(model.isMarking)
-                .help(captureButtonHelp)
 
                 DeliverySplitButton(
+                    density: density,
                     selectedCount: selectedCount,
-                    isDisabled: selectedCount == 0 || model.isSending || isShowingOverlay || model.pendingDelivery != nil
-                ) {
-                    model.beginDeliveryConfirmation(for: selectedIDs)
-                }
-                .layoutPriority(2)
+                    isDisabled: selectedCount == 0 || model.isSending || isShowingOverlay || model.pendingDelivery != nil,
+                    canCopyDraft: selectedCount > 0 && !model.isSending,
+                    onCopyDraft: {
+                        Task {
+                            await model.copyDraft(selectedIDs)
+                        }
+                    },
+                    onSend: {
+                        model.beginDeliveryConfirmation(for: selectedIDs)
+                    }
+                )
 
                 LayoutToggleControl(
                     layout: Binding(
@@ -339,91 +472,46 @@ struct MainView: View {
                         set: { model.preferences.workspaceLayout = $0 }
                     )
                 )
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
 
-                Menu {
-                    Button("Mark as Staged") {
-                        Task {
-                            await model.setStatus(selectedIDs, to: .staged)
-                        }
-                    }
-                    .disabled(selectedCount == 0 || model.isSending)
+    private var statusSegmentedControl: some View {
+        MarkodeSegmentedControl(
+            selection: $selectedStatus,
+            options: [.staged, .delivered]
+        ) { status in
+            statusSegmentLabel(for: status)
+        }
+    }
 
-                    Button("Mark as Delivered") {
-                        Task {
-                            await model.setStatus(selectedIDs, to: .delivered)
-                        }
-                    }
-                    .disabled(selectedCount == 0 || model.isSending)
-
-                    Divider()
-
-                    Button("Show Last Bundle in Finder") {
-                        if let bundle = model.lastBundle {
-                            NSWorkspace.shared.activateFileViewerSelecting([bundle.directory])
-                        }
-                    }
-                    .disabled(model.lastBundle == nil)
-
-                    Divider()
-
-                    Button("Delete", role: .destructive) {
-                        idsPendingDelete = selectedIDs
-                        confirmDeleteSelection = true
-                    }
-                    .disabled(selectedCount == 0 || model.isSending)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Theme.inkPrimary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(isHoveringActions && !actionsDisabled ? Theme.controlHover : Theme.controlFill)
-                        )
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                        )
-                        .contentShape(Circle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(actionsDisabled)
-                .opacity(actionsDisabled ? 0.45 : 1)
-                .onHover { hovering in
-                    isHoveringActions = hovering
-                }
-                .animation(.easeOut(duration: 0.12), value: isHoveringActions)
-                .help(String(localized: "Actions"))
-                .accessibilityLabel(Text("Actions"))
-
-                MarkodeIconButton(
-                    systemName: "gearshape",
-                    size: 28,
-                    isActive: false,
-                    help: String(localized: "Settings…")
-                ) {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        model.openSettings()
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if let badgeColor = settingsBadgeColor {
-                        Circle()
-                            .fill(badgeColor)
-                            .frame(width: 6, height: 6)
-                            .padding(3.5)
-                            .allowsHitTesting(false)
-                    }
+    private var settingsButton: some View {
+        MarkodeIconButton(
+            systemName: "gearshape",
+            size: 28,
+            isActive: false,
+            help: String(localized: "Settings…"),
+            accessibilityValue: settingsBadgeAccessibilityText
+        ) {
+            if reduceMotion {
+                model.openSettings()
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    model.openSettings()
                 }
             }
-            .layoutPriority(1)
         }
-        .padding(.leading, 88)
-        .padding(.trailing, 16)
-        .frame(height: 52)
-        .background(WindowDragArea())
+        .overlay(alignment: .topTrailing) {
+            if let badgeColor = settingsBadgeColor {
+                Circle()
+                    .fill(badgeColor)
+                    .frame(width: 6, height: 6)
+                    .padding(3.5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func statusSegmentLabel(for status: FragmentStatus) -> some View {
@@ -473,33 +561,30 @@ struct MainView: View {
     private var permissionBanner: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
-        return HStack(spacing: 10) {
+        return HStack(alignment: .center, spacing: 10) {
             Circle()
                 .fill(Theme.statusWarning)
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
 
-            Text("Screen Recording permission is required to capture the screen.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.inkSecondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Screen Recording permission is required to capture the screen.")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Theme.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("macOS may require reopening Markode after granting Screen Recording.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Spacer(minLength: 12)
 
-            HStack(spacing: 8) {
-                Button("Grant Access") {
-                    model.permissions.requestPermission(.screenRecording)
-                }
-                .markodePill(.compact, role: .neutral)
-
-                Button("Open Settings") {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        model.openSettings(section: .permissions)
-                    }
-                }
-                .markodePill(.compact, role: .neutral)
+            Button("Grant Access") {
+                model.permissions.requestPermission(.screenRecording)
             }
+            .markodePill(.compact, role: .neutral)
             .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 14)
@@ -508,23 +593,12 @@ struct MainView: View {
         .overlay {
             if reduceTransparency || colorSchemeContrast == .increased {
                 shape
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .strokeBorder(
+                        colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
                     .allowsHitTesting(false)
             }
-        }
-    }
-
-    private var topEdgeFadeMask: some View {
-        VStack(spacing: 0) {
-            LinearGradient(
-                colors: [.clear, .black],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 10)
-
-            Rectangle()
-                .fill(.black)
         }
     }
 
@@ -546,7 +620,9 @@ struct MainView: View {
                 .foregroundStyle(Theme.inkPrimary)
 
                 Group {
-                    if model.preferences.hotkeyEnabled {
+                    if selectedStatus == .delivered {
+                        Text("Marks you send to an agent appear here.")
+                    } else if canAdvertiseShortcut {
                         Text("Press \(model.preferences.hotkey.displayString) or click New Capture to mark the screen.")
                     } else {
                         Text("Click New Capture to freeze the display and mark defects.")
@@ -568,14 +644,16 @@ struct MainView: View {
     }
 
     private func noticePill(_ notice: Notice) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        return HStack(alignment: .center, spacing: 10) {
             Image(systemName: notice.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(notice.isError ? Theme.statusWarning : Theme.statusReady)
 
             Text(notice.text)
                 .font(.system(size: 12.5))
-                .foregroundStyle(notice.isError ? Theme.statusWarning : Theme.inkPrimary)
+                .foregroundStyle(Theme.inkPrimary)
                 .lineLimit(2)
 
             MarkodeIconButton(
@@ -591,37 +669,50 @@ struct MainView: View {
         .padding(.vertical, 9)
         .frame(maxWidth: 520)
         .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Theme.traySurface)
-                if notice.isError {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Theme.statusWarning.opacity(0.14))
-                }
-            }
-            .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+            shape
+                .fill(Theme.traySurface)
+                .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            shape
                 .strokeBorder(
-                    notice.isError ? Theme.statusWarning.opacity(0.3) : Theme.hairlineStrong,
-                    lineWidth: 0.5
+                    Theme.hairlineStrong,
+                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
                 )
                 .allowsHitTesting(false)
         }
     }
 
-    private func selectionBinding(for id: UUID) -> Binding<Bool> {
-        Binding(
-            get: { selection.contains(id) },
-            set: { isSelected in
-                if isSelected {
-                    selection.insert(id)
-                } else {
-                    selection.remove(id)
-                }
+    private func bindCardActions() {
+        cardActions.selectedCount = {
+            selection.intersection(visibleIDSet).count
+        }
+        cardActions.setSelected = { id, isSelected in
+            if isSelected {
+                selection.insert(id)
+            } else {
+                selection.remove(id)
             }
-        )
+        }
+        cardActions.toggleStatus = { fragment in
+            let id = fragment.id
+            let nextStatus: FragmentStatus = fragment.status == .staged ? .delivered : .staged
+            Task {
+                await model.setStatus([id], to: nextStatus)
+            }
+        }
+        cardActions.requestDeleteSingle = { id in
+            requestDelete([id])
+        }
+        cardActions.requestDeleteSelected = {
+            requestDelete(selectedIDsInPoolOrder)
+        }
+    }
+
+    private func requestDelete(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        idsPendingDelete = ids
+        confirmDeleteSelection = true
     }
 
     private func syncInitialSelection() {
@@ -752,6 +843,144 @@ struct MainView: View {
     }
 }
 
+private struct CompactCaptureIconButton: View {
+    let help: String
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "viewfinder")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.inkPrimary)
+                .frame(width: 28, height: 28)
+        }
+        .buttonStyle(
+            CircleControlButtonStyle(
+                isHovering: isHovering,
+                reduceMotion: reduceMotion,
+                increasedContrast: colorSchemeContrast == .increased
+            )
+        )
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .opacity(isEnabled ? 1 : 0.42)
+        .help(help)
+        .accessibilityLabel(Text("New Capture"))
+    }
+
+    private struct CircleControlButtonStyle: ButtonStyle {
+        let isHovering: Bool
+        let reduceMotion: Bool
+        let increasedContrast: Bool
+
+        @Environment(\.isEnabled) private var isEnabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            let activePress = configuration.isPressed && isEnabled
+            let activeHover = isHovering && isEnabled
+            let fill: Color = if activePress {
+                Theme.controlActive
+            } else if activeHover {
+                Theme.controlHover
+            } else {
+                Theme.controlFill
+            }
+
+            configuration.label
+                .background(Circle().fill(fill))
+                .overlay {
+                    Circle()
+                        .strokeBorder(
+                            increasedContrast ? Theme.hairlineStrong : Theme.hairline,
+                            lineWidth: increasedContrast ? 1 : 0.5
+                        )
+                }
+                .contentShape(Circle())
+                .scaleEffect(activePress && !reduceMotion ? 0.96 : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+        }
+    }
+}
+
+private struct ActionsMenuButton: View {
+    let hasSelection: Bool
+    let hasLastBundle: Bool
+    let isSending: Bool
+    let onCopyDraft: () -> Void
+    let onRevealImages: () -> Void
+    let onMarkStaged: () -> Void
+    let onMarkDelivered: () -> Void
+    let onRevealLastBundle: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var isHovering = false
+
+    var body: some View {
+        Menu {
+            Button("Copy Draft", action: onCopyDraft)
+                .disabled(!hasSelection || isSending)
+
+            Button("Show Images in Finder", action: onRevealImages)
+                .disabled(!hasSelection || isSending)
+
+            Divider()
+
+            Button("Mark as Staged", action: onMarkStaged)
+                .disabled(!hasSelection || isSending)
+
+            Button("Mark as Delivered", action: onMarkDelivered)
+                .disabled(!hasSelection || isSending)
+
+            Divider()
+
+            Button("Show Last Bundle in Finder", action: onRevealLastBundle)
+                .disabled(!hasLastBundle)
+
+            Divider()
+
+            Button("Delete", role: .destructive, action: onDelete)
+                .disabled(!hasSelection || isSending)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Theme.inkPrimary)
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle()
+                        .fill(isHovering && !isSending ? Theme.controlHover : Theme.controlFill)
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                        )
+                )
+                .contentShape(Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(isSending)
+        .opacity(isSending ? 0.45 : 1)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+        .help(String(localized: "Actions"))
+        .accessibilityLabel(Text("Actions"))
+    }
+}
+
 private struct DayGroup: Identifiable {
     let day: Date
     let fragments: [Fragment]
@@ -775,9 +1004,13 @@ private struct DayGroupHeader: View {
     let onToggleExpand: () -> Void
     let onToggleSelectGroup: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
+    @FocusState private var isSelectGroupFocused: Bool
 
     var body: some View {
+        let showsSelectGroup = isHovering || isSelectGroupFocused
+
         HStack(spacing: 6) {
             Button(action: onToggleExpand) {
                 HStack(spacing: 6) {
@@ -792,7 +1025,7 @@ private struct DayGroupHeader: View {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(Theme.inkTertiary)
-                        .opacity(isExpanded ? (isHovering ? 1 : 0) : 1)
+                        .opacity(isExpanded ? (showsSelectGroup ? 1 : 0) : 1)
                 }
                 .contentShape(Rectangle())
             }
@@ -809,8 +1042,8 @@ private struct DayGroupHeader: View {
                     }
                 }
                 .markodePill(.compact, role: .neutral)
-                .opacity(isHovering ? 1 : 0)
-                .allowsHitTesting(isHovering)
+                .focused($isSelectGroupFocused)
+                .opacity(showsSelectGroup ? 1 : 0)
             }
         }
         .frame(height: 26)
@@ -818,7 +1051,7 @@ private struct DayGroupHeader: View {
         .onHover { hovering in
             isHovering = hovering
         }
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
     }
 }
 
@@ -853,7 +1086,10 @@ private struct LayoutToggleControl: View {
         .overlay {
             if showsRailBorder {
                 Capsule(style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                    .strokeBorder(
+                        colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
                     .allowsHitTesting(false)
             }
         }
@@ -886,7 +1122,10 @@ private struct LayoutToggleControl: View {
                 .overlay {
                     if isActive {
                         Capsule(style: .continuous)
-                            .strokeBorder(Theme.hairline, lineWidth: 0.5)
+                            .strokeBorder(
+                                colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                                lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                            )
                             .allowsHitTesting(false)
                     }
                 }

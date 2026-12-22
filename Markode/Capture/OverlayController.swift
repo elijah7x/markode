@@ -8,7 +8,7 @@ nonisolated enum OverlayTool: Hashable, Sendable {
     case arrow
     case rect
     case highlight
-    case mosaic
+    case cover
 }
 
 nonisolated enum DraftAnnotation: Equatable, Sendable {
@@ -47,7 +47,7 @@ nonisolated enum DraftAnnotation: Equatable, Sendable {
 
 nonisolated enum DraftUndoEntry: Sendable {
     case annotation
-    case mosaic(previousImage: SendableImage)
+    case cover
 }
 
 nonisolated struct CommittedMark: Identifiable, Equatable, Sendable {
@@ -73,19 +73,20 @@ final class OverlayState {
     var activeTool: OverlayTool = .select
     var draftAnnotations: [DraftAnnotation] = []
     var draftUndoStack: [DraftUndoEntry] = []
-    var sessionMosaicHistory: [SendableImage] = []
+    var redactionRects: [CGRect] = []
     var isDrawingAnnotation: Bool = false
+    var isAdjustingDraft: Bool = false
     var cancelActiveStrokeToken: Int = 0
     var isNoteFocused: Bool = false
     var focusNoteRequestToken: Int = 0
     var blurNoteRequestToken: Int = 0
 
-    var canUseMosaic: Bool {
+    var canUseCover: Bool {
         committed.isEmpty
     }
 
     var canUndoDraft: Bool {
-        !draftUndoStack.isEmpty || (draftRect != nil)
+        !draftUndoStack.isEmpty || (draftRect != nil) || (canUseCover && !redactionRects.isEmpty)
     }
 
     var canUndoAnnotation: Bool {
@@ -112,9 +113,25 @@ final class OverlayController {
     private var window: OverlayWindow?
     private var state: OverlayState?
     private var eventMonitor: Any?
+    private var screenParametersObserver: NSObjectProtocol?
     private var previousApp: NSRunningApplication?
     private var previousPresentationOptions: NSApplication.PresentationOptions?
     private var finishAfterSave: Bool = false
+
+    var hasUnsavedDraft: Bool {
+        guard let state else { return false }
+        if state.isSaving {
+            return true
+        }
+        guard state.draftRect != nil else { return false }
+        let hasNote = !state.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasNote || !state.draftAnnotations.isEmpty
+    }
+
+    func showUnsavedDraftWarning() {
+        guard let state else { return }
+        state.error = String(localized: "Save or cancel this mark before quitting")
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -163,11 +180,21 @@ final class OverlayController {
             onDeleteCommitted: { [weak self] id in self?.deleteCommitted(id) },
             onSelectTool: { [weak self] tool in self?.selectTool(tool) },
             onAppendAnnotation: { [weak self] annotation in self?.appendDraftAnnotation(annotation) },
-            onApplyMosaic: { [weak self] rect in self?.applyMosaic(rectInPoints: rect) },
+            onApplyCover: { [weak self] rect in self?.applyCover(rectInPoints: rect) },
             onUndoAnnotation: { [weak self] in self?.undoButtonAction() }
         )
         overlayWindow.contentView = NSHostingView(rootView: rootView)
         self.window = overlayWindow
+
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleScreenParametersChange()
+            }
+        }
 
         // NSEvent is not Sendable, so only primitive event values cross `assumeIsolated`.
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .rightMouseDown]) { [weak self] event in
@@ -231,12 +258,13 @@ final class OverlayController {
 
     func selectTool(_ tool: OverlayTool) {
         guard let state, !state.isSaving else { return }
-        if tool == .mosaic, !state.canUseMosaic {
+        if tool == .cover, !state.canUseCover {
             return
         }
-        if state.isDrawingAnnotation {
+        if state.isDrawingAnnotation || state.isAdjustingDraft {
             state.cancelActiveStrokeToken += 1
             state.isDrawingAnnotation = false
+            state.isAdjustingDraft = false
         }
         let nextTool: OverlayTool = (state.activeTool == tool) ? .select : tool
         state.activeTool = nextTool
@@ -249,30 +277,13 @@ final class OverlayController {
         }
     }
 
-    func applyMosaic(rectInPoints: CGRect) {
-        guard let state, state.canUseMosaic, !state.isSaving else { return }
-        let scale = state.frame.session.scale
-        let pixelRect = PixelRect(
-            CGRect(
-                x: rectInPoints.minX * scale,
-                y: rectInPoints.minY * scale,
-                width: rectInPoints.width * scale,
-                height: rectInPoints.height * scale
-            )
-        )
+    func applyCover(rectInPoints: CGRect) {
+        guard let state, state.canUseCover, !state.isSaving else { return }
+        let standardized = rectInPoints.standardized
+        let pixelRect = Self.outwardPixelRect(for: standardized, scale: state.frame.session.scale)
         guard !pixelRect.isEmpty else { return }
-        let blockSize = max(12, Int((10.0 * scale).rounded()))
-        guard let updated = ImageRendering.pixelated(
-            state.frame.image.cgImage,
-            rects: [pixelRect],
-            blockSize: blockSize
-        ) else {
-            return
-        }
-        let previousImage = state.frame.image
-        state.sessionMosaicHistory.append(previousImage)
-        state.draftUndoStack.append(.mosaic(previousImage: previousImage))
-        state.frame = state.frame.replacingImage(SendableImage(cgImage: updated))
+        state.redactionRects.append(standardized)
+        state.draftUndoStack.append(.cover)
     }
 
     func appendDraftAnnotation(_ annotation: DraftAnnotation) {
@@ -283,9 +294,10 @@ final class OverlayController {
 
     func undoLastAnnotationOrDraft() {
         guard let state, !state.isSaving else { return }
-        if state.isDrawingAnnotation {
+        if state.isDrawingAnnotation || state.isAdjustingDraft {
             state.cancelActiveStrokeToken += 1
             state.isDrawingAnnotation = false
+            state.isAdjustingDraft = false
             return
         }
         if popDraftUndoEntry(in: state) {
@@ -293,8 +305,8 @@ final class OverlayController {
         }
         if state.draftRect != nil {
             cancelDraft()
-        } else if state.canUseMosaic, let previousImage = state.sessionMosaicHistory.popLast() {
-            state.frame = state.frame.replacingImage(previousImage)
+        } else if state.canUseCover, !state.redactionRects.isEmpty {
+            state.redactionRects.removeLast()
         }
     }
 
@@ -313,15 +325,10 @@ final class OverlayController {
             if !state.draftAnnotations.isEmpty {
                 state.draftAnnotations.removeLast()
             }
-        case .mosaic(let previousImage):
-            if let matchIndex = state.sessionMosaicHistory.lastIndex(where: {
-                $0.cgImage === previousImage.cgImage
-            }) {
-                state.sessionMosaicHistory.remove(at: matchIndex)
-            } else if !state.sessionMosaicHistory.isEmpty {
-                state.sessionMosaicHistory.removeLast()
+        case .cover:
+            if !state.redactionRects.isEmpty {
+                state.redactionRects.removeLast()
             }
-            state.frame = state.frame.replacingImage(previousImage)
         }
         return true
     }
@@ -351,9 +358,10 @@ final class OverlayController {
                 finishAfterSave = false
                 return true
             }
-            if state.isDrawingAnnotation {
+            if state.isDrawingAnnotation || state.isAdjustingDraft {
                 state.cancelActiveStrokeToken += 1
                 state.isDrawingAnnotation = false
+                state.isAdjustingDraft = false
                 return true
             }
             if state.activeTool != .select {
@@ -368,7 +376,7 @@ final class OverlayController {
             return true
         }
 
-        // Command+Z: let focused NSTextView undo text; otherwise undo annotation/mosaic/draft
+        // Command+Z: let focused NSTextView undo text; otherwise undo annotation/cover/draft
         if keyCode == 6, modifiers == [.command] {
             if isTextFocused {
                 return false
@@ -391,7 +399,7 @@ final class OverlayController {
                     selectTool(.highlight)
                     return true
                 case 21:
-                    selectTool(.mosaic)
+                    selectTool(.cover)
                     return true
                 default:
                     break
@@ -408,7 +416,7 @@ final class OverlayController {
                     selectTool(.highlight)
                     return true
                 case 11:
-                    selectTool(.mosaic)
+                    selectTool(.cover)
                     return true
                 default:
                     break
@@ -454,16 +462,17 @@ final class OverlayController {
         if state.draftRect == nil, !state.committed.isEmpty, state.topHUDFrame.contains(point) {
             return false
         }
-        if state.draftRect != nil, !state.isDrawingAnnotation, state.noteCardFrame.contains(point) {
+        if state.draftRect != nil, !state.isDrawingAnnotation, !state.isAdjustingDraft, state.noteCardFrame.contains(point) {
             return false
         }
 
         if state.isSaving {
             return true
         }
-        if state.isDrawingAnnotation {
+        if state.isDrawingAnnotation || state.isAdjustingDraft {
             state.cancelActiveStrokeToken += 1
             state.isDrawingAnnotation = false
+            state.isAdjustingDraft = false
             return true
         }
         if state.activeTool != .select {
@@ -480,10 +489,11 @@ final class OverlayController {
 
     private func cancelDraft() {
         guard let state, !state.isSaving else { return }
-        if state.isDrawingAnnotation {
+        if state.isDrawingAnnotation || state.isAdjustingDraft {
             state.cancelActiveStrokeToken += 1
         }
         state.isDrawingAnnotation = false
+        state.isAdjustingDraft = false
         state.activeTool = .select
         state.draftRect = nil
         state.note = ""
@@ -505,9 +515,10 @@ final class OverlayController {
         }
         let trimmedNote = state.note.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if state.isDrawingAnnotation {
+        if state.isDrawingAnnotation || state.isAdjustingDraft {
             state.cancelActiveStrokeToken += 1
             state.isDrawingAnnotation = false
+            state.isAdjustingDraft = false
         }
         state.activeTool = .select
 
@@ -517,26 +528,52 @@ final class OverlayController {
 
         let currentFrame = state.frame
         let scale = currentFrame.session.scale
-        let pixelRect = PixelRect(
-            CGRect(
-                x: rectInPoints.minX * scale,
-                y: rectInPoints.minY * scale,
-                width: rectInPoints.width * scale,
-                height: rectInPoints.height * scale
-            )
-        )
+        let pixelRect = Self.outwardPixelRect(for: rectInPoints, scale: scale)
         let annotationsSnapshot = state.draftAnnotations
         let pixelAnnotations = annotationsSnapshot.map { $0.pixelAnnotation(scale: scale) }
+        let redactionRectsSnapshot = state.redactionRects
+        let pixelRedactions = redactionRectsSnapshot
+            .map { Self.outwardPixelRect(for: $0, scale: scale) }
+            .filter { !$0.isEmpty }
 
         Task { [weak self] in
             do {
+                let frameToCommit: FrozenFrame
+                if !pixelRedactions.isEmpty {
+                    let baseImage = currentFrame.image
+                    let redactedImage: SendableImage? = await Task.detached(priority: .userInitiated) {
+                        guard let cgImage = ImageRendering.redacted(
+                            baseImage.cgImage,
+                            rects: pixelRedactions
+                        ) else {
+                            return nil
+                        }
+                        return SendableImage(cgImage: cgImage)
+                    }.value
+
+                    guard let redactedImage else {
+                        guard let self, self.state === state else { return }
+                        self.finishAfterSave = false
+                        state.error = String(localized: "Couldn't apply cover areas to the screenshot.")
+                        state.isSaving = false
+                        return
+                    }
+                    frameToCommit = currentFrame.replacingImage(redactedImage)
+                } else {
+                    frameToCommit = currentFrame
+                }
+
                 let fragment = try await model.commitFragment(
-                    in: currentFrame,
+                    in: frameToCommit,
                     rect: pixelRect,
                     note: trimmedNote,
                     annotations: pixelAnnotations
                 )
                 guard let self, self.state === state else { return }
+                if !pixelRedactions.isEmpty {
+                    state.frame = frameToCommit
+                    state.redactionRects.removeAll()
+                }
                 state.committed.append(
                     CommittedMark(
                         id: fragment.id,
@@ -552,9 +589,9 @@ final class OverlayController {
                 state.error = nil
                 state.draftAnnotations.removeAll()
                 state.draftUndoStack.removeAll()
-                state.sessionMosaicHistory.removeAll()
                 state.activeTool = .select
                 state.isDrawingAnnotation = false
+                state.isAdjustingDraft = false
                 state.isNoteFocused = false
                 if self.window?.firstResponder is NSTextView {
                     self.window?.makeFirstResponder(nil)
@@ -573,11 +610,70 @@ final class OverlayController {
         }
     }
 
+    private func handleScreenParametersChange() {
+        guard let state else { return }
+        let targetDisplayID = state.frame.displayID
+        let expectedSize = state.frame.screenFrame.size
+
+        let matchingScreen = NSScreen.screens.first { screen in
+            guard let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return false
+            }
+            return CGDirectDisplayID(screenNumber.uint32Value) == targetDisplayID
+        }
+
+        guard let matchingScreen else {
+            dismiss()
+            return
+        }
+
+        let currentSize = matchingScreen.frame.size
+        if abs(currentSize.width - expectedSize.width) > 0.5
+            || abs(currentSize.height - expectedSize.height) > 0.5
+        {
+            dismiss()
+        }
+    }
+
+    private nonisolated static func outwardPixelRect(
+        for rectInPoints: CGRect,
+        scale: Double
+    ) -> PixelRect {
+        let standardized = rectInPoints.standardized
+        guard !standardized.isNull,
+              !standardized.isInfinite,
+              standardized.minX.isFinite,
+              standardized.minY.isFinite,
+              standardized.maxX.isFinite,
+              standardized.maxY.isFinite,
+              standardized.width > 0,
+              standardized.height > 0,
+              scale.isFinite,
+              scale > 0 else {
+            return PixelRect(x: 0, y: 0, width: 0, height: 0)
+        }
+        let s = CGFloat(scale)
+        let minX = Int(floor(standardized.minX * s))
+        let minY = Int(floor(standardized.minY * s))
+        let maxX = Int(ceil(standardized.maxX * s))
+        let maxY = Int(ceil(standardized.maxY * s))
+        return PixelRect(
+            x: minX,
+            y: minY,
+            width: max(0, maxX - minX),
+            height: max(0, maxY - minY)
+        )
+    }
+
     private func tearDownWindow() {
         finishAfterSave = false
         if let monitor = eventMonitor {
             NSEvent.removeMonitor(monitor)
             eventMonitor = nil
+        }
+        if let observer = screenParametersObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenParametersObserver = nil
         }
         if let previousPresentationOptions {
             NSApp.presentationOptions = previousPresentationOptions

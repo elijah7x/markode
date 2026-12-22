@@ -7,14 +7,537 @@ struct OverlayView: View {
     let onDeleteCommitted: (UUID) -> Void
     let onSelectTool: (OverlayTool) -> Void
     let onAppendAnnotation: (DraftAnnotation) -> Void
-    let onApplyMosaic: (CGRect) -> Void
+    let onApplyCover: (CGRect) -> Void
     let onUndoAnnotation: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @State private var hoveredCommittedID: UUID?
+    @State private var noteEditorHeight: CGFloat = Self.noteMinHeight
+    @State private var measuredCardHeight: CGFloat = Self.cardEstimatedHeight
+
+    fileprivate nonisolated static let canvasCoordinateSpace = "overlayCanvas"
+    fileprivate static let screenMargin: CGFloat = 12
+    private static let cardWidth: CGFloat = 420
+    private static let cardEstimatedHeight: CGFloat = 152
+    private static let noteMinHeight: CGFloat = 42
+    private static let noteMaxHeight: CGFloat = 190
+    private static let cardGap: CGFloat = 12
+
+    private var canvasSize: CGSize {
+        state.frame.screenFrame.size
+    }
+
+    private var hoveredCommittedMark: CommittedMark? {
+        guard let hoveredCommittedID, state.draftRect == nil, !state.isAdjustingDraft else {
+            return nil
+        }
+        return state.committed.first { $0.id == hoveredCommittedID }
+    }
+
+    private var visibleNoteCardRect: CGRect? {
+        guard let draftRect = state.draftRect,
+              !state.isAdjustingDraft,
+              !state.isDrawingAnnotation else {
+            return nil
+        }
+        return noteCardRect(for: draftRect)
+    }
+
+    private var hudBannerOpacity: Double {
+        reduceTransparency ? 1.0 : 0.92
+    }
+
+    private var noteCardFillOpacity: Double {
+        reduceTransparency ? 1.0 : 0.95
+    }
+
+    private var noteCardAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.16)
+    }
+
+    private var noteCardTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            OverlayCanvasLayer(
+                state: state,
+                hoveredCommittedMark: hoveredCommittedMark,
+                onAppendAnnotation: onAppendAnnotation,
+                onApplyCover: onApplyCover,
+                onNewDraftCreated: {
+                    noteEditorHeight = Self.noteMinHeight
+                }
+            )
+
+            VStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    hintBar
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .named(Self.canvasCoordinateSpace))
+                        } action: { newFrame in
+                            state.topHUDFrame = newFrame
+                        }
+                    Spacer(minLength: 0)
+                }
+
+                if state.draftRect == nil, let error = state.error, !error.isEmpty {
+                    Text(error)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.statusWarning)
+                        .lineLimit(2)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Theme.overlayHUD.opacity(hudBannerOpacity), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Theme.statusWarning.opacity(0.35), lineWidth: 0.5)
+                        )
+                        .environment(\.colorScheme, .dark)
+                }
+            }
+            .padding(.top, 32)
+            .frame(width: canvasSize.width, alignment: .top)
+
+            ZStack(alignment: .topLeading) {
+                if let draftRect = state.draftRect {
+                    let cardRect = visibleNoteCardRect ?? noteCardRect(for: draftRect)
+                    let isCardVisible = (visibleNoteCardRect != nil)
+                    noteEditorCard(at: cardRect.origin, width: cardRect.width)
+                        .opacity(isCardVisible ? 1 : 0)
+                        .allowsHitTesting(isCardVisible)
+                        .transition(noteCardTransition)
+                }
+            }
+            .animation(noteCardAnimation, value: state.draftRect != nil)
+            .animation(noteCardAnimation, value: visibleNoteCardRect != nil)
+        }
+        .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+        .coordinateSpace(name: Self.canvasCoordinateSpace)
+        .ignoresSafeArea()
+        .onChange(of: visibleNoteCardRect, initial: true) { _, newRect in
+            state.noteCardFrame = newRect ?? .zero
+        }
+        .onChange(of: state.draftRect == nil) { _, isNil in
+            if isNil {
+                noteEditorHeight = Self.noteMinHeight
+                measuredCardHeight = Self.cardEstimatedHeight
+            }
+        }
+    }
+
+    // MARK: - Top HUD
+
+    private var activeToolHint: LocalizedStringKey {
+        switch state.activeTool {
+        case .select:
+            "Drag edges to resize"
+        case .arrow:
+            "Drag to draw arrow"
+        case .rect:
+            "Drag to draw rectangle"
+        case .highlight:
+            "Drag to highlight"
+        case .cover:
+            "Drag to cover an area"
+        }
+    }
+
+    private var hintBar: some View {
+        HStack(spacing: 10) {
+            if state.activeTool != .select {
+                Text(activeToolHint)
+
+                hudSeparator
+
+                HStack(spacing: 5) {
+                    keycap("⎋")
+                    Text("Cancel")
+                }
+            } else if state.draftRect != nil {
+                Text("Drag edges to resize")
+
+                hudSeparator
+
+                HStack(spacing: 5) {
+                    keycap("↩")
+                    Text("Save")
+                }
+
+                hudSeparator
+
+                HStack(spacing: 5) {
+                    keycap("⎋")
+                    Text("Cancel")
+                }
+            } else if state.committed.isEmpty {
+                Text("Drag to mark")
+
+                hudSeparator
+
+                Text("Right-click or Esc to cancel")
+            } else {
+                savedChipsStrip
+
+                hudSeparator
+
+                Text("Drag to mark")
+
+                hudSeparator
+
+                HStack(spacing: 5) {
+                    keycap("↩")
+                    Text("Exit")
+                }
+            }
+        }
+        .font(.system(size: 12.5))
+        .foregroundStyle(Color(white: 0.92))
+        .padding(
+            .leading,
+            state.activeTool == .select && state.draftRect == nil && !state.committed.isEmpty ? 6 : 14
+        )
+        .padding(.trailing, 14)
+        .frame(height: 32)
+        .background(Theme.overlayHUD.opacity(hudBannerOpacity), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.28), radius: 10, y: 3)
+        .environment(\.colorScheme, .dark)
+        .pointerStyle(.default)
+    }
+
+    private var savedChipsStrip: some View {
+        let maxStripWidth = max(120, min(canvasSize.width * 0.42, 320))
+        let chips = HStack(spacing: 5) {
+            ForEach(state.committed) { mark in
+                savedChip(for: mark)
+            }
+        }
+        // A flexible frame would stretch the capsule even for a single chip.
+        let chipsWidth = state.committed.reduce(CGFloat(0)) { width, mark in
+            width + 26 + 8 * CGFloat(String(mark.number).count)
+        }
+        return Group {
+            if chipsWidth <= maxStripWidth {
+                chips.fixedSize()
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { chips }
+                    .frame(width: maxStripWidth)
+            }
+        }
+    }
+
+    private func savedChip(for mark: CommittedMark) -> some View {
+        let isHovered = hoveredCommittedID == mark.id
+        return Text("#\(mark.number)")
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .foregroundStyle(isHovered ? Theme.onAccent : Color(white: 0.94))
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(
+                isHovered ? Theme.accent : Color.white.opacity(0.14),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isHovered ? Theme.accent : Color.white.opacity(0.18),
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(Capsule())
+            .help(chipTooltip(for: mark))
+            .onHover { hovering in
+                if hovering {
+                    hoveredCommittedID = mark.id
+                } else if hoveredCommittedID == mark.id {
+                    hoveredCommittedID = nil
+                }
+            }
+            .contextMenu {
+                Button("Delete", role: .destructive) {
+                    if hoveredCommittedID == mark.id {
+                        hoveredCommittedID = nil
+                    }
+                    onDeleteCommitted(mark.id)
+                }
+            }
+    }
+
+    private func chipTooltip(for mark: CommittedMark) -> String {
+        let hint = String(localized: "Right-click to delete")
+        if mark.note.isEmpty {
+            return hint
+        }
+        return "\(mark.note) — \(hint)"
+    }
+
+    private var hudSeparator: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 1, height: 12)
+    }
+
+    private func keycap(_ symbol: String) -> some View {
+        Text(verbatim: symbol)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Color(white: 0.92))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.white.opacity(0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+            )
+    }
+
+    // MARK: - Note Editor Card
+
+    private func noteCardRect(for draftRect: CGRect) -> CGRect {
+        let effectiveWidth = min(
+            Self.cardWidth,
+            max(280, canvasSize.width - Self.screenMargin * 2)
+        )
+        let cardHeight = measuredCardHeight
+        let maxX = max(Self.screenMargin, canvasSize.width - effectiveWidth - Self.screenMargin)
+        let cardX = min(max(draftRect.minX, Self.screenMargin), maxX)
+
+        let belowY = draftRect.maxY + Self.cardGap
+        let fitsBelow = belowY + cardHeight <= canvasSize.height - Self.screenMargin
+        let aboveY = max(Self.screenMargin, draftRect.minY - Self.cardGap - cardHeight)
+        let maxY = max(Self.screenMargin, canvasSize.height - cardHeight - Self.screenMargin)
+        let cardY = min(fitsBelow ? belowY : aboveY, maxY)
+
+        return CGRect(x: cardX, y: cardY, width: effectiveWidth, height: cardHeight)
+    }
+
+    private var annotationToolbarRow: some View {
+        HStack(spacing: 4) {
+            OverlayToolButton(
+                systemName: "arrow.up.right",
+                isActive: state.activeTool == .arrow,
+                isAvailable: true,
+                isDisabled: state.isSaving,
+                help: String(localized: "Arrow (⌘1)"),
+                action: { onSelectTool(.arrow) }
+            )
+
+            OverlayToolButton(
+                systemName: "rectangle.dashed",
+                isActive: state.activeTool == .rect,
+                isAvailable: true,
+                isDisabled: state.isSaving,
+                help: String(localized: "Rectangle (⌘2)"),
+                action: { onSelectTool(.rect) }
+            )
+
+            OverlayToolButton(
+                systemName: "highlighter",
+                isActive: state.activeTool == .highlight,
+                isAvailable: true,
+                isDisabled: state.isSaving,
+                help: String(localized: "Highlighter (⌘3)"),
+                action: { onSelectTool(.highlight) }
+            )
+
+            OverlayToolButton(
+                systemName: "rectangle.fill",
+                isActive: state.activeTool == .cover,
+                isAvailable: state.canUseCover,
+                isDisabled: state.isSaving,
+                help: state.canUseCover
+                    ? String(localized: "Cover (⌘4)")
+                    : String(localized: "Cover is only available before saving the first mark"),
+                action: { onSelectTool(.cover) }
+            )
+
+            Spacer(minLength: 8)
+
+            if !state.draftUndoStack.isEmpty {
+                HStack(spacing: 5) {
+                    Text("\(state.draftUndoStack.count)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color(white: 0.54))
+
+                    OverlayToolButton(
+                        systemName: "arrow.uturn.backward",
+                        isActive: false,
+                        isAvailable: true,
+                        isDisabled: state.isSaving,
+                        help: String(localized: "Undo annotation (⌘Z)"),
+                        action: onUndoAnnotation
+                    )
+                }
+            }
+        }
+        .frame(height: 26)
+    }
+
+    private func noteEditorCard(at origin: CGPoint, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            annotationToolbarRow
+
+            OverlayNoteTextView(
+                text: $state.note,
+                placeholder: String(localized: "Optional note (Return to save)"),
+                isDisabled: state.isSaving,
+                focusRequestToken: state.focusNoteRequestToken,
+                blurRequestToken: state.blurNoteRequestToken,
+                minHeight: Self.noteMinHeight,
+                maxHeight: Self.noteMaxHeight,
+                onFocusChange: { focused in
+                    state.isNoteFocused = focused
+                    if focused, state.activeTool != .select {
+                        state.activeTool = .select
+                    }
+                },
+                onHeightChange: { newHeight in
+                    let clamped = min(max(newHeight, Self.noteMinHeight), Self.noteMaxHeight)
+                    if abs(noteEditorHeight - clamped) > 0.5 {
+                        noteEditorHeight = clamped
+                    }
+                },
+                onSubmit: onSave,
+                onCancel: {
+                    if state.activeTool != .select {
+                        state.activeTool = .select
+                    } else {
+                        onCancelDraft()
+                    }
+                }
+            )
+            .frame(height: noteEditorHeight)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.white.opacity(0.065))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        state.isNoteFocused ? Theme.accent.opacity(0.55) : Color.white.opacity(0.11),
+                        lineWidth: 1
+                    )
+            )
+
+            HStack(spacing: 8) {
+                Text("#\(state.nextNumber)")
+                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    .foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.accent, in: Capsule())
+
+                if let error = state.error {
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.statusWarning)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("⇧↩ New line")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(white: 0.52))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if state.isSaving {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.75)
+                }
+
+                OverlayCapsuleButton(
+                    title: "Cancel",
+                    style: .secondary,
+                    isDisabled: state.isSaving,
+                    action: onCancelDraft
+                )
+
+                OverlayCapsuleButton(
+                    title: "Save",
+                    style: .prominent,
+                    isDisabled: state.isSaving,
+                    action: onSave
+                )
+            }
+        }
+        .padding(12)
+        .frame(width: width)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Theme.overlayHUD.opacity(noteCardFillOpacity))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.16), Color.white.opacity(0.06)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: .black.opacity(0.34), radius: 16, y: 6)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            if newHeight > 0 {
+                measuredCardHeight = newHeight
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .pointerStyle(.default)
+        .offset(x: origin.x, y: origin.y)
+    }
+}
+
+// MARK: - Interactive Canvas Layer
+
+private struct OverlayCanvasLayer: View {
+    @Bindable var state: OverlayState
+    let hoveredCommittedMark: CommittedMark?
+    let onAppendAnnotation: (DraftAnnotation) -> Void
+    let onApplyCover: (CGRect) -> Void
+    let onNewDraftCreated: () -> Void
 
     private nonisolated enum LiveAnnotationStroke: Equatable, Sendable {
         case arrow(from: CGPoint, to: CGPoint)
         case rect(CGRect)
         case highlight(points: [CGPoint])
-        case mosaic(CGRect)
+        case cover(CGRect)
+    }
+
+    private nonisolated enum DraftAdjustment: Equatable, Sendable {
+        case move(CGRect)
+        case resize(CGRect)
+
+        var rect: CGRect {
+            switch self {
+            case .move(let rect), .resize(let rect):
+                rect
+            }
+        }
+
+        var isMoving: Bool {
+            if case .move = self { return true }
+            return false
+        }
     }
 
     @State private var liveDragRect: CGRect?
@@ -22,26 +545,22 @@ struct OverlayView: View {
     @State private var activeDragTool: OverlayTool?
     @State private var isActiveDrag = false
     @State private var isActiveDragCancelled = false
-    @State private var isAdjustingDraft = false
-    @State private var isMovingDraft = false
-    @State private var adjustmentStartRect: CGRect?
-    @State private var hoveredCommittedID: UUID?
-    @State private var noteEditorHeight: CGFloat = Self.noteMinHeight
-    @State private var measuredCardHeight: CGFloat = Self.cardEstimatedHeight
+    @GestureState private var draftAdjustment: DraftAdjustment?
+    @State private var isAdjustmentCancelled = false
 
-    private nonisolated static let canvasCoordinateSpace = "overlayCanvas"
-    private static let cardWidth: CGFloat = 420
-    private static let cardEstimatedHeight: CGFloat = 152
-    private static let noteMinHeight: CGFloat = 42
-    private static let noteMaxHeight: CGFloat = 190
-    private static let screenMargin: CGFloat = 12
-    private static let cardGap: CGFloat = 12
     private static let minSelectionSize: CGFloat = 12
     private static let minAnnotationSize: CGFloat = 6
     private static let minHighlightStep: CGFloat = 2.5
     private static let handleVisualSize: CGFloat = 7
     private static let handleHitSize: CGFloat = 14
 
+    private nonisolated static let coverFillColor = Color(
+        .sRGB,
+        red: 0.16,
+        green: 0.17,
+        blue: 0.19,
+        opacity: 1.0
+    )
     private nonisolated static let highlightStrokeColor = Color(
         .sRGB,
         red: 1.0,
@@ -103,23 +622,24 @@ struct OverlayView: View {
         state.frame.screenFrame.size
     }
 
+    private var effectiveDraftAdjustment: DraftAdjustment? {
+        isAdjustmentCancelled ? nil : draftAdjustment
+    }
+
+    private var displayedDraftRect: CGRect? {
+        effectiveDraftAdjustment?.rect ?? state.draftRect
+    }
+
     private var activeRect: CGRect? {
-        (liveDragRect ?? state.draftRect).flatMap { $0.isEmpty ? nil : $0 }
+        (liveDragRect ?? displayedDraftRect).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private var hoveredCommittedMark: CommittedMark? {
-        guard let hoveredCommittedID, activeRect == nil else { return nil }
-        return state.committed.first { $0.id == hoveredCommittedID }
+    private var isMovingDraft: Bool {
+        effectiveDraftAdjustment?.isMoving == true
     }
 
-    private var visibleNoteCardRect: CGRect? {
-        guard let draftRect = state.draftRect,
-              !isAdjustingDraft,
-              !state.isDrawingAnnotation,
-              liveDragRect == nil else {
-            return nil
-        }
-        return noteCardRect(for: draftRect)
+    private var isActivelyAdjusting: Bool {
+        liveDragRect != nil || effectiveDraftAdjustment != nil
     }
 
     private var hasVisibleAnnotations: Bool {
@@ -145,6 +665,11 @@ struct OverlayView: View {
             .resizable()
             .frame(width: canvasSize.width, height: canvasSize.height)
 
+            if !state.redactionRects.isEmpty {
+                redactionRectsCanvas
+                    .allowsHitTesting(false)
+            }
+
             spotlightScrim
 
             Color.clear
@@ -166,99 +691,74 @@ struct OverlayView: View {
             if let rect = liveDragRect {
                 selectionStrokeView(for: rect)
                     .allowsHitTesting(false)
-            } else if let draftRect = state.draftRect {
+            } else if let draftRect = displayedDraftRect {
                 draftSelectionOverlay(for: draftRect)
             }
-
-            VStack(spacing: 8) {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    hintBar
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .named(Self.canvasCoordinateSpace))
-                        } action: { newFrame in
-                            state.topHUDFrame = newFrame
-                        }
-                    Spacer(minLength: 0)
-                }
-
-                if state.draftRect == nil, let error = state.error, !error.isEmpty {
-                    Text(error)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.statusWarning)
-                        .lineLimit(2)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Theme.overlayHUD.opacity(0.92), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Theme.statusWarning.opacity(0.35), lineWidth: 0.5)
-                        )
-                        .environment(\.colorScheme, .dark)
-                }
-            }
-            .padding(.top, 32)
-            .frame(width: canvasSize.width, alignment: .top)
-
-            ZStack(alignment: .topLeading) {
-                if let draftRect = state.draftRect {
-                    let cardRect = visibleNoteCardRect ?? noteCardRect(for: draftRect)
-                    let isCardVisible = (visibleNoteCardRect != nil)
-                    noteEditorCard(at: cardRect.origin, width: cardRect.width)
-                        .opacity(isCardVisible ? 1 : 0)
-                        .allowsHitTesting(isCardVisible)
-                        .transition(.scale(scale: 0.96).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy(duration: 0.16), value: state.draftRect != nil)
-            .animation(.snappy(duration: 0.16), value: visibleNoteCardRect != nil)
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
-        .coordinateSpace(name: Self.canvasCoordinateSpace)
-        .ignoresSafeArea()
-        .onChange(of: visibleNoteCardRect, initial: true) { _, newRect in
-            state.noteCardFrame = newRect ?? .zero
+        .onChange(of: isActivelyAdjusting) { _, adjusting in
+            if state.isAdjustingDraft != adjusting {
+                state.isAdjustingDraft = adjusting
+            }
+        }
+        .onChange(of: draftAdjustment == nil) { _, isNil in
+            if isNil {
+                isAdjustmentCancelled = false
+            }
         }
         .onChange(of: state.cancelActiveStrokeToken) { _, _ in
             if isActiveDrag {
                 isActiveDragCancelled = true
             }
+            if draftAdjustment != nil {
+                isAdjustmentCancelled = true
+            }
+            liveDragRect = nil
             liveStroke = nil
             state.isDrawingAnnotation = false
+            state.isAdjustingDraft = false
         }
         .onChange(of: state.draftRect == nil) { _, isNil in
             if isNil {
                 if isActiveDrag {
                     isActiveDragCancelled = true
                 }
+                if draftAdjustment != nil {
+                    isAdjustmentCancelled = true
+                }
                 liveDragRect = nil
                 liveStroke = nil
-                adjustmentStartRect = nil
-                isAdjustingDraft = false
-                isMovingDraft = false
-                noteEditorHeight = Self.noteMinHeight
-                measuredCardHeight = Self.cardEstimatedHeight
+                state.isAdjustingDraft = false
             }
         }
+    }
+
+    private var redactionRectsCanvas: some View {
+        let rects = state.redactionRects
+        return Canvas { context, _ in
+            for rect in rects {
+                context.fill(Path(rect), with: .color(Self.coverFillColor))
+            }
+        }
+        .frame(width: canvasSize.width, height: canvasSize.height)
     }
 
     private var spotlightScrim: some View {
         let cutoutRect = activeRect ?? hoveredCommittedMark?.rectInPoints
 
         return Canvas { context, size in
-            context.fill(
-                Path(CGRect(origin: .zero, size: size)),
-                with: .color(.black.opacity(0.22))
-            )
+            var path = Path(CGRect(origin: .zero, size: size))
             if let cutoutRect, !cutoutRect.isEmpty {
-                context.blendMode = .destinationOut
-                context.fill(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: cutoutRect),
-                    with: .color(.black)
+                path.addPath(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: cutoutRect)
                 )
             }
+            context.fill(
+                path,
+                with: .color(.black.opacity(0.22)),
+                style: FillStyle(eoFill: true)
+            )
         }
-        .compositingGroup()
         .frame(width: canvasSize.width, height: canvasSize.height)
         .allowsHitTesting(false)
     }
@@ -285,8 +785,8 @@ struct OverlayView: View {
                     Self.drawSecondaryRect(rect, in: &context)
                 case .highlight(let points):
                     Self.drawHighlight(points: points, in: &context)
-                case .mosaic(let rect):
-                    Self.drawLiveMosaicPreview(rect, in: &context)
+                case .cover(let rect):
+                    Self.drawLiveCoverPreview(rect, in: &context)
                 }
             }
         }
@@ -391,64 +891,24 @@ struct OverlayView: View {
         context.fill(head, with: .color(arrowColor))
     }
 
-    private nonisolated static func drawLiveMosaicPreview(
+    private nonisolated static func drawLiveCoverPreview(
         _ rect: CGRect,
         in context: inout GraphicsContext
     ) {
         guard rect.width > 0, rect.height > 0 else { return }
-
-        context.drawLayer { layer in
-            let clipPath = RoundedRectangle(cornerRadius: 3, style: .continuous).path(in: rect)
-            layer.clip(to: clipPath)
-            layer.fill(Path(rect), with: .color(Color.black.opacity(0.14)))
-
-            let baseCell: CGFloat = 10
-            let rawCols = Int(ceil(rect.width / baseCell))
-            let rawRows = Int(ceil(rect.height / baseCell))
-            let rawCount = max(0, rawCols * rawRows)
-            let maxCells = 2_400
-            let cell = rawCount > maxCells
-                ? baseCell * ceil(sqrt(CGFloat(rawCount) / CGFloat(maxCells)))
-                : baseCell
-
-            let startCol = Int(floor(rect.minX / cell))
-            let endCol = Int(ceil(rect.maxX / cell))
-            let startRow = Int(floor(rect.minY / cell))
-            let endRow = Int(ceil(rect.maxY / cell))
-
-            var lightCells = Path()
-            for row in startRow..<endRow {
-                for col in startCol..<endCol where (row + col).isMultiple(of: 2) {
-                    lightCells.addRect(
-                        CGRect(
-                            x: CGFloat(col) * cell,
-                            y: CGFloat(row) * cell,
-                            width: cell,
-                            height: cell
-                        )
-                    )
-                }
-            }
-            layer.fill(lightCells, with: .color(Color.white.opacity(0.20)))
-        }
-
-        let borderPath = RoundedRectangle(cornerRadius: 3, style: .continuous).path(in: rect)
+        let path = Path(rect)
+        context.fill(path, with: .color(coverFillColor))
         context.stroke(
-            borderPath,
-            with: .color(Color.black.opacity(0.35)),
-            style: StrokeStyle(lineWidth: 1.5)
-        )
-        context.stroke(
-            borderPath,
-            with: .color(Color.white.opacity(0.84)),
-            style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+            path,
+            with: .color(Color.white.opacity(0.65)),
+            style: StrokeStyle(lineWidth: 1, dash: [5, 3])
         )
     }
 
     // MARK: - Selection & Annotation Drawing, Moving & Resizing
 
     private var canvasDrawGesture: some Gesture {
-        DragGesture(minimumDistance: 2.5, coordinateSpace: .named(Self.canvasCoordinateSpace))
+        DragGesture(minimumDistance: 2.5, coordinateSpace: .named(OverlayView.canvasCoordinateSpace))
             .onChanged { value in
                 if !isActiveDrag {
                     isActiveDrag = true
@@ -460,7 +920,6 @@ struct OverlayView: View {
                 let tool = activeDragTool ?? state.activeTool
                 switch tool {
                 case .select:
-                    isAdjustingDraft = true
                     liveDragRect = normalizedRect(from: value.startLocation, to: value.location)
                 case .arrow:
                     if !state.isDrawingAnnotation {
@@ -496,12 +955,12 @@ struct OverlayView: View {
                         }
                         liveStroke = .highlight(points: points)
                     }
-                case .mosaic:
-                    guard state.canUseMosaic else { return }
+                case .cover:
+                    guard state.canUseCover else { return }
                     if !state.isDrawingAnnotation {
                         state.isDrawingAnnotation = true
                     }
-                    liveStroke = .mosaic(
+                    liveStroke = .cover(
                         normalizedRect(from: value.startLocation, to: value.location)
                     )
                 }
@@ -519,17 +978,17 @@ struct OverlayView: View {
                 case .select:
                     guard !wasCancelled, !state.isSaving else {
                         liveDragRect = nil
-                        isAdjustingDraft = false
+                        state.isAdjustingDraft = false
                         return
                     }
                     let rect = normalizedRect(from: value.startLocation, to: value.location)
                     liveDragRect = nil
-                    isAdjustingDraft = false
+                    state.isAdjustingDraft = false
                     if rect.width >= Self.minSelectionSize, rect.height >= Self.minSelectionSize {
                         let isNewDraft = (state.draftRect == nil)
                         if isNewDraft {
                             state.note = ""
-                            noteEditorHeight = Self.noteMinHeight
+                            onNewDraftCreated()
                         }
                         state.error = nil
                         state.draftRect = rect
@@ -537,7 +996,7 @@ struct OverlayView: View {
                             state.focusNoteRequestToken += 1
                         }
                     }
-                case .arrow, .rect, .highlight, .mosaic:
+                case .arrow, .rect, .highlight, .cover:
                     let finishedStroke = liveStroke
                     liveStroke = nil
 
@@ -583,12 +1042,12 @@ struct OverlayView: View {
                         if points.count >= 2 {
                             onAppendAnnotation(.highlight(points: points))
                         }
-                    case .mosaic:
-                        guard state.canUseMosaic else { return }
+                    case .cover:
+                        guard state.canUseCover else { return }
                         let rect = normalizedRect(from: value.startLocation, to: value.location)
                         if rect.width >= Self.minAnnotationSize,
                            rect.height >= Self.minAnnotationSize {
-                            onApplyMosaic(rect)
+                            onApplyCover(rect)
                         }
                     }
                 }
@@ -596,71 +1055,62 @@ struct OverlayView: View {
     }
 
     private var moveDraftGesture: some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.canvasCoordinateSpace))
-            .onChanged { value in
+        DragGesture(minimumDistance: 2, coordinateSpace: .named(OverlayView.canvasCoordinateSpace))
+            .updating($draftAdjustment) { value, adjustment, _ in
                 guard !state.isSaving,
                       state.activeTool == .select,
-                      let currentRect = state.draftRect else {
-                    adjustmentStartRect = nil
-                    isAdjustingDraft = false
-                    isMovingDraft = false
+                      let startRect = state.draftRect else {
+                    adjustment = nil
                     return
                 }
-                let startRect = adjustmentStartRect ?? currentRect
-                if adjustmentStartRect == nil {
-                    adjustmentStartRect = startRect
-                }
-                isAdjustingDraft = true
-                isMovingDraft = true
-                state.draftRect = movedRect(from: startRect, translation: value.translation)
+                adjustment = .move(
+                    movedRect(from: startRect, translation: value.translation)
+                )
             }
             .onEnded { value in
-                if !state.isSaving,
-                   state.activeTool == .select,
-                   state.draftRect != nil,
-                   let startRect = adjustmentStartRect {
-                    state.draftRect = movedRect(from: startRect, translation: value.translation)
+                let wasCancelled = isAdjustmentCancelled
+                isAdjustmentCancelled = false
+                guard !wasCancelled,
+                      !state.isSaving,
+                      state.activeTool == .select,
+                      let startRect = state.draftRect else {
+                    return
                 }
-                adjustmentStartRect = nil
-                isMovingDraft = false
-                isAdjustingDraft = false
+                state.draftRect = movedRect(from: startRect, translation: value.translation)
             }
     }
 
     private func resizeGesture(for handle: ResizeHandle) -> some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.canvasCoordinateSpace))
-            .onChanged { value in
+        DragGesture(minimumDistance: 1, coordinateSpace: .named(OverlayView.canvasCoordinateSpace))
+            .updating($draftAdjustment) { value, adjustment, _ in
                 guard !state.isSaving,
                       state.activeTool == .select,
-                      let currentRect = state.draftRect else {
-                    adjustmentStartRect = nil
-                    isAdjustingDraft = false
+                      let startRect = state.draftRect else {
+                    adjustment = nil
                     return
                 }
-                let startRect = adjustmentStartRect ?? currentRect
-                if adjustmentStartRect == nil {
-                    adjustmentStartRect = startRect
+                adjustment = .resize(
+                    resizedRect(
+                        from: startRect,
+                        handle: handle,
+                        translation: value.translation
+                    )
+                )
+            }
+            .onEnded { value in
+                let wasCancelled = isAdjustmentCancelled
+                isAdjustmentCancelled = false
+                guard !wasCancelled,
+                      !state.isSaving,
+                      state.activeTool == .select,
+                      let startRect = state.draftRect else {
+                    return
                 }
-                isAdjustingDraft = true
                 state.draftRect = resizedRect(
                     from: startRect,
                     handle: handle,
                     translation: value.translation
                 )
-            }
-            .onEnded { value in
-                if !state.isSaving,
-                   state.activeTool == .select,
-                   state.draftRect != nil,
-                   let startRect = adjustmentStartRect {
-                    state.draftRect = resizedRect(
-                        from: startRect,
-                        handle: handle,
-                        translation: value.translation
-                    )
-                }
-                adjustmentStartRect = nil
-                isAdjustingDraft = false
             }
     }
 
@@ -723,8 +1173,8 @@ struct OverlayView: View {
     private func hoveredMarkPreview(_ mark: CommittedMark) -> some View {
         let rect = mark.rectInPoints
         let badgeX = min(
-            max(rect.minX, Self.screenMargin),
-            max(Self.screenMargin, canvasSize.width - 44)
+            max(rect.minX, OverlayView.screenMargin),
+            max(OverlayView.screenMargin, canvasSize.width - 44)
         )
         let badgeY = rect.minY >= 26
             ? rect.minY - 23
@@ -923,377 +1373,6 @@ struct OverlayView: View {
             target = fixed - Self.minSelectionSize
         }
         return (max(0, min(fixed, target)), min(limit, max(fixed, target)))
-    }
-
-    // MARK: - Top HUD
-
-    private var activeToolHint: LocalizedStringKey {
-        switch state.activeTool {
-        case .select:
-            "Drag edges to resize"
-        case .arrow:
-            "Drag to draw arrow"
-        case .rect:
-            "Drag to draw rectangle"
-        case .highlight:
-            "Drag to highlight"
-        case .mosaic:
-            "Drag to blur area"
-        }
-    }
-
-    private var hintBar: some View {
-        HStack(spacing: 10) {
-            if state.activeTool != .select {
-                Text(activeToolHint)
-
-                hudSeparator
-
-                HStack(spacing: 5) {
-                    keycap("⎋")
-                    Text("Cancel")
-                }
-            } else if state.draftRect != nil {
-                Text("Drag edges to resize")
-
-                hudSeparator
-
-                HStack(spacing: 5) {
-                    keycap("↩")
-                    Text("Save")
-                }
-
-                hudSeparator
-
-                HStack(spacing: 5) {
-                    keycap("⎋")
-                    Text("Cancel")
-                }
-            } else if state.committed.isEmpty {
-                Text("Drag to mark")
-
-                hudSeparator
-
-                Text("Right-click or Esc to cancel")
-            } else {
-                savedChipsStrip
-
-                hudSeparator
-
-                Text("Drag to mark")
-
-                hudSeparator
-
-                HStack(spacing: 5) {
-                    keycap("↩")
-                    Text("Exit")
-                }
-            }
-        }
-        .font(.system(size: 12.5))
-        .foregroundStyle(Color(white: 0.92))
-        .padding(
-            .leading,
-            state.activeTool == .select && state.draftRect == nil && !state.committed.isEmpty ? 6 : 14
-        )
-        .padding(.trailing, 14)
-        .frame(height: 32)
-        .background(Theme.overlayHUD.opacity(0.92), in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 10, y: 3)
-        .environment(\.colorScheme, .dark)
-        .pointerStyle(.default)
-    }
-
-    private var savedChipsStrip: some View {
-        let maxStripWidth = max(120, min(canvasSize.width * 0.42, 320))
-        let chips = HStack(spacing: 5) {
-            ForEach(state.committed) { mark in
-                savedChip(for: mark)
-            }
-        }
-        return ViewThatFits(in: .horizontal) {
-            chips
-            ScrollView(.horizontal, showsIndicators: false) {
-                chips
-            }
-        }
-        .frame(maxWidth: maxStripWidth)
-    }
-
-    private func savedChip(for mark: CommittedMark) -> some View {
-        let isHovered = hoveredCommittedID == mark.id
-        return Text("#\(mark.number)")
-            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-            .foregroundStyle(isHovered ? Theme.onAccent : Color(white: 0.94))
-            .padding(.horizontal, 7)
-            .frame(height: 22)
-            .background(
-                isHovered ? Theme.accent : Color.white.opacity(0.14),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isHovered ? Theme.accent : Color.white.opacity(0.18),
-                        lineWidth: 0.5
-                    )
-            )
-            .contentShape(Capsule())
-            .help(chipTooltip(for: mark))
-            .onHover { hovering in
-                if hovering {
-                    hoveredCommittedID = mark.id
-                } else if hoveredCommittedID == mark.id {
-                    hoveredCommittedID = nil
-                }
-            }
-            .contextMenu {
-                Button("Delete", role: .destructive) {
-                    if hoveredCommittedID == mark.id {
-                        hoveredCommittedID = nil
-                    }
-                    onDeleteCommitted(mark.id)
-                }
-            }
-    }
-
-    private func chipTooltip(for mark: CommittedMark) -> String {
-        let hint = String(localized: "Right-click to delete")
-        if mark.note.isEmpty {
-            return hint
-        }
-        return "\(mark.note) — \(hint)"
-    }
-
-    private var hudSeparator: some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.16))
-            .frame(width: 1, height: 12)
-    }
-
-    private func keycap(_ symbol: String) -> some View {
-        Text(verbatim: symbol)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Color(white: 0.92))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.white.opacity(0.12))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
-            )
-    }
-
-    // MARK: - Note Editor Card
-
-    private func noteCardRect(for draftRect: CGRect) -> CGRect {
-        let effectiveWidth = min(
-            Self.cardWidth,
-            max(280, canvasSize.width - Self.screenMargin * 2)
-        )
-        let cardHeight = measuredCardHeight
-        let maxX = max(Self.screenMargin, canvasSize.width - effectiveWidth - Self.screenMargin)
-        let cardX = min(max(draftRect.minX, Self.screenMargin), maxX)
-
-        let belowY = draftRect.maxY + Self.cardGap
-        let fitsBelow = belowY + cardHeight <= canvasSize.height - Self.screenMargin
-        let aboveY = max(Self.screenMargin, draftRect.minY - Self.cardGap - cardHeight)
-        let maxY = max(Self.screenMargin, canvasSize.height - cardHeight - Self.screenMargin)
-        let cardY = min(fitsBelow ? belowY : aboveY, maxY)
-
-        return CGRect(x: cardX, y: cardY, width: effectiveWidth, height: cardHeight)
-    }
-
-    private var annotationToolbarRow: some View {
-        HStack(spacing: 4) {
-            OverlayToolButton(
-                systemName: "arrow.up.right",
-                isActive: state.activeTool == .arrow,
-                isAvailable: true,
-                isDisabled: state.isSaving,
-                help: String(localized: "Arrow (⌘1)"),
-                action: { onSelectTool(.arrow) }
-            )
-
-            OverlayToolButton(
-                systemName: "rectangle.dashed",
-                isActive: state.activeTool == .rect,
-                isAvailable: true,
-                isDisabled: state.isSaving,
-                help: String(localized: "Rectangle (⌘2)"),
-                action: { onSelectTool(.rect) }
-            )
-
-            OverlayToolButton(
-                systemName: "highlighter",
-                isActive: state.activeTool == .highlight,
-                isAvailable: true,
-                isDisabled: state.isSaving,
-                help: String(localized: "Highlighter (⌘3)"),
-                action: { onSelectTool(.highlight) }
-            )
-
-            OverlayToolButton(
-                systemName: "square.grid.3x3.topleft.filled",
-                isActive: state.activeTool == .mosaic,
-                isAvailable: state.canUseMosaic,
-                isDisabled: state.isSaving,
-                help: state.canUseMosaic
-                    ? String(localized: "Mosaic (⌘4)")
-                    : String(localized: "Mosaic is only available before saving the first mark"),
-                action: { onSelectTool(.mosaic) }
-            )
-
-            Spacer(minLength: 8)
-
-            if !state.draftUndoStack.isEmpty {
-                HStack(spacing: 5) {
-                    Text("\(state.draftUndoStack.count)")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Color(white: 0.54))
-
-                    OverlayToolButton(
-                        systemName: "arrow.uturn.backward",
-                        isActive: false,
-                        isAvailable: true,
-                        isDisabled: state.isSaving,
-                        help: String(localized: "Undo annotation (⌘Z)"),
-                        action: onUndoAnnotation
-                    )
-                }
-            }
-        }
-        .frame(height: 26)
-    }
-
-    private func noteEditorCard(at origin: CGPoint, width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            annotationToolbarRow
-
-            OverlayNoteTextView(
-                text: $state.note,
-                placeholder: String(localized: "Optional note (Return to save)"),
-                isDisabled: state.isSaving,
-                focusRequestToken: state.focusNoteRequestToken,
-                blurRequestToken: state.blurNoteRequestToken,
-                minHeight: Self.noteMinHeight,
-                maxHeight: Self.noteMaxHeight,
-                onFocusChange: { focused in
-                    state.isNoteFocused = focused
-                    if focused, state.activeTool != .select {
-                        state.activeTool = .select
-                    }
-                },
-                onHeightChange: { newHeight in
-                    let clamped = min(max(newHeight, Self.noteMinHeight), Self.noteMaxHeight)
-                    if abs(noteEditorHeight - clamped) > 0.5 {
-                        noteEditorHeight = clamped
-                    }
-                },
-                onSubmit: onSave,
-                onCancel: {
-                    if state.activeTool != .select {
-                        state.activeTool = .select
-                    } else {
-                        onCancelDraft()
-                    }
-                }
-            )
-            .frame(height: noteEditorHeight)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.white.opacity(0.065))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(
-                        state.isNoteFocused ? Theme.accent.opacity(0.55) : Color.white.opacity(0.11),
-                        lineWidth: 1
-                    )
-            )
-
-            HStack(spacing: 8) {
-                Text("#\(state.nextNumber)")
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Theme.accent, in: Capsule())
-
-                if let error = state.error {
-                    Text(error)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.statusWarning)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("⇧↩ New line")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(white: 0.52))
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                if state.isSaving {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.75)
-                }
-
-                OverlayCapsuleButton(
-                    title: "Cancel",
-                    style: .secondary,
-                    isDisabled: state.isSaving,
-                    action: onCancelDraft
-                )
-
-                OverlayCapsuleButton(
-                    title: "Save",
-                    style: .prominent,
-                    isDisabled: state.isSaving,
-                    action: onSave
-                )
-            }
-        }
-        .padding(12)
-        .frame(width: width)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Theme.overlayHUD.opacity(0.95))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.16), Color.white.opacity(0.06)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-        )
-        .shadow(color: .black.opacity(0.34), radius: 16, y: 6)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { newHeight in
-            if newHeight > 0 {
-                measuredCardHeight = newHeight
-            }
-        }
-        .environment(\.colorScheme, .dark)
-        .pointerStyle(.default)
-        .offset(x: origin.x, y: origin.y)
     }
 }
 

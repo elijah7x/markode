@@ -88,7 +88,7 @@ struct ShortcutRecorder: View {
                     .contentShape(keycapShape)
                 }
                 .buttonStyle(.plain)
-                .onHover { isHovered = $0 }
+                .onHover { isHovered = isEnabled && $0 }
                 .animation(.easeOut(duration: 0.12), value: isHovered)
                 .animation(.easeOut(duration: 0.12), value: session.isRecording)
 
@@ -112,6 +112,7 @@ struct ShortcutRecorder: View {
         }
         .onChange(of: isEnabled) { _, enabled in
             if !enabled {
+                isHovered = false
                 session.stop()
             }
         }
@@ -123,7 +124,7 @@ struct ShortcutRecorder: View {
     private var keycapFill: Color {
         if session.isRecording {
             Theme.accentSoft
-        } else if isHovered {
+        } else if isEnabled && isHovered {
             Theme.controlHover
         } else {
             Theme.controlFill

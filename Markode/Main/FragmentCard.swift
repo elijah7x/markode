@@ -2,19 +2,32 @@ import AppKit
 import MarkodeCore
 import SwiftUI
 
+final class FragmentCardActions {
+    var selectedCount: () -> Int = { 0 }
+    var setSelected: (UUID, Bool) -> Void = { _, _ in }
+    var toggleStatus: (Fragment) -> Void = { _ in }
+    var requestDeleteSingle: (UUID) -> Void = { _ in }
+    var requestDeleteSelected: () -> Void = {}
+}
+
 struct FragmentCard: View {
+    private enum ThumbnailPhase {
+        case loading
+        case loaded(SendableImage)
+        case failed
+    }
+
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let fragment: Fragment
     let session: CaptureSession?
     let layout: WorkspaceLayout
-    @Binding var isSelected: Bool
-    let selectedCount: Int
-    let onToggleStatus: () -> Void
-    let onDeleteSelected: () -> Void
+    let isSelected: Bool
+    let actions: FragmentCardActions
 
-    @State private var thumbnail: SendableImage?
+    @State private var thumbnailPhase: ThumbnailPhase = .loading
     @State private var thumbnailLoadTask: Task<Void, Never>?
     @State private var isEditingNote = false
     @State private var isCancellingEdit = false
@@ -22,9 +35,17 @@ struct FragmentCard: View {
     @State private var isHovering = false
     @FocusState private var isNoteFieldFocused: Bool
     @FocusState private var isSelectionButtonFocused: Bool
+    @FocusState private var isEditNoteButtonFocused: Bool
 
     private var cornerRadius: CGFloat {
         layout == .grid ? Theme.radiusCard : 12
+    }
+
+    private var selectionBinding: Binding<Bool> {
+        Binding(
+            get: { isSelected },
+            set: { actions.setSelected(fragment.id, $0) }
+        )
     }
 
     var body: some View {
@@ -58,7 +79,10 @@ struct FragmentCard: View {
                     .allowsHitTesting(false)
             } else if isHovering || colorSchemeContrast == .increased {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Theme.hairlineStrong, lineWidth: 0.5)
+                    .strokeBorder(
+                        Theme.hairlineStrong,
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
                     .allowsHitTesting(false)
             }
         }
@@ -68,21 +92,21 @@ struct FragmentCard: View {
         .onHover { hovering in
             isHovering = hovering
         }
-        .animation(.easeOut(duration: 0.12), value: isHovering)
-        .animation(.easeOut(duration: 0.12), value: isSelected)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isSelected)
         .onAppear {
             startThumbnailLoad()
         }
         .onChange(of: fragment.id) { _, _ in
             thumbnailLoadTask?.cancel()
             thumbnailLoadTask = nil
-            thumbnail = nil
+            thumbnailPhase = .loading
             startThumbnailLoad()
         }
         .onDisappear {
             thumbnailLoadTask?.cancel()
             thumbnailLoadTask = nil
-            thumbnail = nil
+            thumbnailPhase = .loading
         }
     }
 
@@ -98,7 +122,11 @@ struct FragmentCard: View {
     }
 
     private var listContent: some View {
-        HStack(spacing: 10) {
+        let trimmedNote = fragment.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showsAppAsPrimaryFallback = trimmedNote.isEmpty
+            && (cleanWindowTitle == nil || cleanWindowTitle == cleanAppName)
+
+        return HStack(spacing: 10) {
             compactThumbnailView
                 .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .onTapGesture {
@@ -114,19 +142,10 @@ struct FragmentCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if !isEditingNote {
-                MarkodeIconButton(
-                    systemName: "pencil",
-                    size: 24,
-                    isActive: false,
-                    help: String(localized: "Edit Note")
-                ) {
-                    beginNoteEdit()
-                }
-                .opacity(isHovering ? 1 : 0)
-                .allowsHitTesting(isHovering)
+                editNoteButton
             }
 
-            if let appName = cleanAppName {
+            if let appName = cleanAppName, !showsAppAsPrimaryFallback {
                 Text(appName)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.inkSecondary)
@@ -156,6 +175,19 @@ struct FragmentCard: View {
         .frame(minHeight: 54)
     }
 
+    private var editNoteButton: some View {
+        MarkodeIconButton(
+            systemName: "pencil",
+            size: 24,
+            isActive: false,
+            help: String(localized: "Edit Note")
+        ) {
+            beginNoteEdit()
+        }
+        .focused($isEditNoteButtonFocused)
+        .opacity(isHovering || isEditNoteButtonFocused ? 1 : 0)
+    }
+
     private var numberBadge: some View {
         Text("#\(fragment.number)")
             .font(.system(size: 11, weight: .bold).monospacedDigit())
@@ -167,28 +199,39 @@ struct FragmentCard: View {
                 Capsule()
                     .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
             }
-            .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
     }
 
     private var thumbnailView: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: Theme.radiusWell, style: .continuous)
-                .fill(Theme.wellSurface)
+        let shape = RoundedRectangle(cornerRadius: Theme.radiusWell, style: .continuous)
 
-            if let thumbnail {
+        return ZStack {
+            shape
+                .fill(Theme.controlFill)
+
+            switch thumbnailPhase {
+            case .loading:
+                EmptyView()
+            case .loaded(let thumbnail):
                 Image(decorative: thumbnail.cgImage, scale: 2.0, orientation: .up)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(6)
-            } else {
+            case .failed:
                 Image(systemName: "photo")
                     .font(.title3)
                     .foregroundStyle(Theme.inkTertiary)
             }
         }
         .frame(height: 124)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusWell, style: .continuous))
+        .clipShape(shape)
+        .overlay {
+            shape
+                .strokeBorder(
+                    colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                )
+                .allowsHitTesting(false)
+        }
         .overlay(alignment: .topLeading) {
             numberBadge
                 .padding(8)
@@ -198,35 +241,47 @@ struct FragmentCard: View {
             selectionToggleButton
                 .padding(8)
         }
-        .contentShape(RoundedRectangle(cornerRadius: Theme.radiusWell, style: .continuous))
+        .contentShape(shape)
         .onTapGesture {
             toggleSelection()
         }
     }
 
     private var compactThumbnailView: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Theme.wellSurface)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
-            if let thumbnail {
+        return ZStack {
+            shape
+                .fill(Theme.controlFill)
+
+            switch thumbnailPhase {
+            case .loading:
+                EmptyView()
+            case .loaded(let thumbnail):
                 Image(decorative: thumbnail.cgImage, scale: 2.0, orientation: .up)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(3)
-            } else {
+            case .failed:
                 Image(systemName: "photo")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.inkTertiary)
             }
         }
         .frame(width: 68, height: 44)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .clipShape(shape)
+        .overlay {
+            shape
+                .strokeBorder(
+                    colorSchemeContrast == .increased ? Theme.hairlineStrong : Theme.hairline,
+                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                )
+                .allowsHitTesting(false)
+        }
     }
 
     private var selectionToggleButton: some View {
-        Toggle("Select #\(fragment.number)", isOn: $isSelected)
+        Toggle("Select #\(fragment.number)", isOn: selectionBinding)
             .labelsHidden()
             .toggleStyle(
                 CardSelectionToggleStyle(
@@ -320,16 +375,7 @@ struct FragmentCard: View {
                     }
                 }
 
-                MarkodeIconButton(
-                    systemName: "pencil",
-                    size: 24,
-                    isActive: false,
-                    help: String(localized: "Edit Note")
-                ) {
-                    beginNoteEdit()
-                }
-                .opacity(isHovering ? 1 : 0)
-                .allowsHitTesting(isHovering)
+                editNoteButton
             }
         }
     }
@@ -399,6 +445,8 @@ struct FragmentCard: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
+        let count = actions.selectedCount()
+
         Button("Edit Note") {
             beginNoteEdit()
         }
@@ -411,12 +459,12 @@ struct FragmentCard: View {
 
         if fragment.status == .staged {
             Button("Mark as Delivered") {
-                onToggleStatus()
+                actions.toggleStatus(fragment)
             }
             .disabled(model.isSending)
         } else {
             Button("Mark as Staged") {
-                onToggleStatus()
+                actions.toggleStatus(fragment)
             }
             .disabled(model.isSending)
         }
@@ -424,16 +472,13 @@ struct FragmentCard: View {
         Divider()
 
         Button("Delete", role: .destructive) {
-            let id = fragment.id
-            Task {
-                await model.delete([id])
-            }
+            actions.requestDeleteSingle(fragment.id)
         }
         .disabled(model.isSending)
 
-        if isSelected && selectedCount > 1 {
-            Button("Delete \(selectedCount) Selected", role: .destructive) {
-                onDeleteSelected()
+        if isSelected && count > 1 {
+            Button("Delete \(count) Selected", role: .destructive) {
+                actions.requestDeleteSelected()
             }
             .disabled(model.isSending)
         }
@@ -463,10 +508,13 @@ struct FragmentCard: View {
         if let title = cleanWindowTitle, title != cleanAppName {
             return title
         }
-        if let region = fragment.region {
-            return region.rawValue
+        if let appName = cleanAppName {
+            return appName
         }
-        return cleanAppName
+        if let region = fragment.region {
+            return Self.localizedRegionName(region)
+        }
+        return nil
     }
 
     private var sourceLabel: String? {
@@ -478,7 +526,30 @@ struct FragmentCard: View {
         case let (_, title?):
             return title
         case (nil, nil):
-            return nil
+            return fragment.region.map(Self.localizedRegionName)
+        }
+    }
+
+    private static func localizedRegionName(_ region: RegionHint) -> String {
+        switch region {
+        case .topLeft:
+            String(localized: "Top left")
+        case .top:
+            String(localized: "Top")
+        case .topRight:
+            String(localized: "Top right")
+        case .left:
+            String(localized: "Left")
+        case .center:
+            String(localized: "Center")
+        case .right:
+            String(localized: "Right")
+        case .bottomLeft:
+            String(localized: "Bottom left")
+        case .bottom:
+            String(localized: "Bottom")
+        case .bottomRight:
+            String(localized: "Bottom right")
         }
     }
 
@@ -508,12 +579,19 @@ struct FragmentCard: View {
                 switch await ThumbnailLoader.shared.thumbnail(for: id, url: url) {
                 case .loaded(let loaded):
                     guard !Task.isCancelled else { return }
-                    thumbnail = loaded
+                    thumbnailPhase = .loaded(loaded)
                     return
                 case .failed:
+                    guard !Task.isCancelled else { return }
+                    thumbnailPhase = .failed
                     return
                 case .canceled:
-                    guard !Task.isCancelled, attempt < 2 else { return }
+                    guard !Task.isCancelled, attempt < 2 else {
+                        if !Task.isCancelled {
+                            thumbnailPhase = .failed
+                        }
+                        return
+                    }
                     try? await Task.sleep(for: .milliseconds(150))
                 }
             }
@@ -522,7 +600,7 @@ struct FragmentCard: View {
 
     private func toggleSelection() {
         guard !isEditingNote else { return }
-        isSelected.toggle()
+        actions.setSelected(fragment.id, !isSelected)
     }
 
     private func beginNoteEdit() {
@@ -556,6 +634,8 @@ private struct CardSelectionToggleStyle: ToggleStyle {
     let isCardHovered: Bool
     let isFocused: Bool
 
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
@@ -571,7 +651,10 @@ private struct CardSelectionToggleStyle: ToggleStyle {
                     Circle()
                         .fill(Theme.traySurface.opacity(0.92))
                     Circle()
-                        .strokeBorder(Theme.hairlineStrong, lineWidth: 1)
+                        .strokeBorder(
+                            Theme.hairlineStrong,
+                            lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                        )
                 }
             }
             .frame(width: 20, height: 20)
@@ -582,12 +665,11 @@ private struct CardSelectionToggleStyle: ToggleStyle {
                         .padding(-2)
                 }
             }
-            .shadow(color: .black.opacity(configuration.isOn ? 0.14 : 0.06), radius: 2, y: 1)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .opacity(configuration.isOn || isCardHovered || isFocused ? 1 : 0)
-        .accessibilityValue(Text(configuration.isOn ? "1" : "0"))
+        .accessibilityValue(Text(configuration.isOn ? "On" : "Off"))
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }

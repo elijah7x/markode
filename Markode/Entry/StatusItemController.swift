@@ -24,9 +24,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         guard let model else { return }
 
-        let markBase = String(localized: "Mark Screen")
+        let markBase = String(localized: "New Capture")
         let markItem: NSMenuItem
-        if model.preferences.hotkeyEnabled {
+        if model.preferences.hotkeyEnabled && !model.hotkeyRegistrationFailed {
             let shortcut = model.preferences.hotkey
             if let keyEquivalent = shortcut.menuKeyEquivalent {
                 markItem = NSMenuItem(
@@ -37,7 +37,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 markItem.keyEquivalentModifierMask = shortcut.menuModifierMask
             } else {
                 markItem = NSMenuItem(
-                    title: "\(markBase) (\(shortcut.displayString))",
+                    title: shortcut.newCaptureTitle,
                     action: #selector(markScreen(_:)),
                     keyEquivalent: ""
                 )
@@ -128,14 +128,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
 private extension Shortcut {
     var menuKeyEquivalent: String? {
-        switch keyLabel {
-        case "Return":
+        switch keyCode {
+        case 36, 76:
             return "\r"
-        case "Tab":
+        case 48:
             return "\t"
-        case "Space":
+        case 49:
             return " "
-        case "⌦", "←", "→", "↓", "↑":
+        case 51, 53, 117, 123...126:
             return nil
         default:
             guard keyLabel.count == 1 else { return nil }

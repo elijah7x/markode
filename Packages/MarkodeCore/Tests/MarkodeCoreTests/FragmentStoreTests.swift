@@ -124,6 +124,12 @@ struct FragmentStoreTests {
         }
     }
 
+    private func posixMode(of url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        let permissions = try #require(attributes[.posixPermissions] as? NSNumber)
+        return permissions.intValue & 0o777
+    }
+
     @Test
     func corruptPoolIsRenamedAndStartsEmpty() async throws {
         let root = makeTempRoot()
@@ -134,6 +140,7 @@ struct FragmentStoreTests {
         try Data("{not valid json".utf8).write(to: poolURL)
 
         let store = try FragmentStore(root: root)
+        #expect(store.didRecoverFromCorruption)
         #expect(await store.snapshot() == .empty)
         #expect(!FileManager.default.fileExists(atPath: poolURL.path))
 
@@ -642,5 +649,459 @@ struct FragmentStoreTests {
         #expect(rewritten[0]["note"] as? String == "Edited")
         #expect(!rewritten[0].keys.contains("annotations"))
         #expect(await store.snapshot().nextNumber == 2)
+    }
+
+    @Test
+    func sessionWindowTitlesStrippedOnSaveWhileFragmentTitleKept() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try FragmentStore(root: root)
+        let markedWindow = WindowContext(
+            windowID: 1,
+            appName: "Figma",
+            bundleID: "com.figma.Desktop",
+            title: "Design Mockup",
+            frame: PixelRect(x: 0, y: 0, width: 400, height: 300)
+        )
+        let backgroundWindow = WindowContext(
+            windowID: 2,
+            appName: "Mail",
+            bundleID: "com.apple.mail",
+            title: "Private Inbox Subject",
+            frame: PixelRect(x: 400, y: 0, width: 400, height: 300)
+        )
+        let session = CaptureSession(
+            frontmostApp: AppContext(name: "Figma", bundleID: "com.figma.Desktop"),
+            frameSize: PixelSize(width: 800, height: 600),
+            scale: 2.0,
+            windows: [markedWindow, backgroundWindow]
+        )
+
+        let fragment = try await store.addFragment(
+            in: session,
+            framePNG: Data([0x89, 0x50, 0x4E, 0x47]),
+            rect: PixelRect(x: 10, y: 10, width: 40, height: 40),
+            note: "Misaligned header",
+            window: markedWindow,
+            region: .topLeft,
+            nearbyText: [],
+            cropPNG: Data([0x01])
+        )
+
+        #expect(fragment.window?.title == "Design Mockup")
+        let storedSession = try #require(await store.snapshot().session(session.id))
+        #expect(storedSession.windows.count == 2)
+        #expect(storedSession.windows.allSatisfy { $0.title == nil })
+        #expect(storedSession.windows.map(\.appName) == ["Figma", "Mail"])
+
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+        let poolText = try String(contentsOf: poolURL, encoding: .utf8)
+        #expect(!poolText.contains("\n"))
+        #expect(!poolText.contains("Private Inbox Subject"))
+        #expect(poolText.contains("Design Mockup"))
+
+        let reloaded = try FragmentStore(root: root)
+        let reloadedSession = try #require(await reloaded.snapshot().session(session.id))
+        #expect(reloadedSession.windows.allSatisfy { $0.title == nil })
+        #expect(await reloaded.snapshot().fragments.first?.window?.title == "Design Mockup")
+    }
+
+    @Test
+    func existingSessionWindowTitlesStrippedOnLoadAndPoolRewrittenOnce() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let sessionID = "11111111-2222-3333-4444-555555555555"
+        let fragmentID = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        let legacyWithTitles = """
+        {
+          "schema" : 1,
+          "nextNumber" : 2,
+          "sessions" : [
+            {
+              "createdAt" : "2026-12-01T08:00:00Z",
+              "frameSize" : { "height" : 600, "width" : 800 },
+              "id" : "\(sessionID)",
+              "scale" : 2,
+              "windows" : [
+                {
+                  "appName" : "Safari",
+                  "bundleID" : "com.apple.Safari",
+                  "frame" : { "height" : 600, "width" : 800, "x" : 0, "y" : 0 },
+                  "title" : "Secret Bank Account",
+                  "windowID" : 42
+                }
+              ]
+            }
+          ],
+          "fragments" : [
+            {
+              "createdAt" : "2026-12-01T08:00:00Z",
+              "id" : "\(fragmentID)",
+              "nearbyText" : [ ],
+              "note" : "Fix button",
+              "number" : 1,
+              "rect" : { "height" : 50, "width" : 50, "x" : 10, "y" : 10 },
+              "sessionID" : "\(sessionID)",
+              "status" : "staged",
+              "window" : {
+                "appName" : "Xcode",
+                "bundleID" : "com.apple.dt.Xcode",
+                "frame" : { "height" : 600, "width" : 800, "x" : 0, "y" : 0 },
+                "title" : "Marked Window Title",
+                "windowID" : 99
+              }
+            }
+          ]
+        }
+        """
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+        try Data(legacyWithTitles.utf8).write(to: poolURL)
+
+        let store = try FragmentStore(root: root)
+        #expect(!store.didRecoverFromCorruption)
+        let snapshot = await store.snapshot()
+        #expect(snapshot.sessions.first?.windows.first?.title == nil)
+        #expect(snapshot.fragments.first?.window?.title == "Marked Window Title")
+
+        let rewrittenText = try String(contentsOf: poolURL, encoding: .utf8)
+        #expect(!rewrittenText.contains("Secret Bank Account"))
+        #expect(rewrittenText.contains("Marked Window Title"))
+        #expect(!rewrittenText.contains("\n"))
+        #expect(try posixMode(of: poolURL) == 0o600)
+
+        // When no session window titles exist, loading does not rewrite pool.json.
+        let cleanRoot = makeTempRoot()
+        defer { try? fm.removeItem(at: cleanRoot) }
+        try fm.createDirectory(at: cleanRoot, withIntermediateDirectories: true)
+        let cleanPoolURL = cleanRoot.appendingPathComponent("pool.json", isDirectory: false)
+        let prettyWithoutTitles = """
+        {
+          "schema" : 1,
+          "nextNumber" : 1,
+          "sessions" : [ ],
+          "fragments" : [ ]
+        }
+        """
+        try Data(prettyWithoutTitles.utf8).write(to: cleanPoolURL)
+        _ = try FragmentStore(root: cleanRoot)
+        #expect(try String(contentsOf: cleanPoolURL, encoding: .utf8) == prettyWithoutTitles)
+    }
+
+    @Test
+    func newerSchemaRefusedWithFilesIntact() throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let sessionsDir = root.appendingPathComponent("sessions/keep", isDirectory: true)
+        let fragmentsDir = root.appendingPathComponent("fragments/keep", isDirectory: true)
+        try fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: fragmentsDir, withIntermediateDirectories: true)
+
+        let frameFile = sessionsDir.appendingPathComponent("frame.png", isDirectory: false)
+        let cropFile = fragmentsDir.appendingPathComponent("crop.png", isDirectory: false)
+        try Data([0x01, 0x02]).write(to: frameFile)
+        try Data([0x03, 0x04]).write(to: cropFile)
+
+        // Intentionally uses a future schema and incompatible shape to ensure schema is read first.
+        let futurePool = Data(#"{"schema":99,"futureLayout":true}"#.utf8)
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+        try futurePool.write(to: poolURL)
+
+        do {
+            _ = try FragmentStore(root: root)
+            Issue.record("Expected FragmentStoreError.newerSchema")
+        } catch let error as FragmentStoreError {
+            #expect(error == .newerSchema)
+            let description = error.localizedDescription
+            #expect(!description.isEmpty)
+            #expect(description.localizedCaseInsensitiveContains("newer"))
+        }
+
+        #expect(try Data(contentsOf: poolURL) == futurePool)
+        #expect(try Data(contentsOf: frameFile) == Data([0x01, 0x02]))
+        #expect(try Data(contentsOf: cropFile) == Data([0x03, 0x04]))
+        let rootEntries = try fm.contentsOfDirectory(atPath: root.path)
+        #expect(rootEntries.filter { $0.hasPrefix("pool.corrupt-") }.isEmpty)
+        #expect(rootEntries.filter { $0.hasPrefix("recovered-") }.isEmpty)
+    }
+
+    @Test
+    func corruptPoolMovesSessionsAndFragmentsAsideAndRecreatesEmptyFolders() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let sessionID = UUID().uuidString
+        let fragmentID = UUID().uuidString
+        let frameURL = root
+            .appendingPathComponent("sessions/\(sessionID)/frame.png", isDirectory: false)
+        let cropURL = root
+            .appendingPathComponent("fragments/\(fragmentID)/crop.png", isDirectory: false)
+        try fm.createDirectory(at: frameURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: cropURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let frameBytes = Data([0xAA, 0xBB])
+        let cropBytes = Data([0xCC, 0xDD])
+        let corruptBytes = Data("{corrupt json".utf8)
+        try frameBytes.write(to: frameURL)
+        try cropBytes.write(to: cropURL)
+        try corruptBytes.write(to: root.appendingPathComponent("pool.json", isDirectory: false))
+
+        let store = try FragmentStore(root: root)
+        #expect(store.didRecoverFromCorruption)
+        #expect(await store.snapshot() == .empty)
+
+        let entries = try fm.contentsOfDirectory(atPath: root.path)
+        let corruptFiles = entries.filter { $0.hasPrefix("pool.corrupt-") && $0.hasSuffix(".json") }
+        let recoveredDirs = entries.filter { $0.hasPrefix("recovered-") }
+        #expect(corruptFiles.count == 1)
+        #expect(recoveredDirs.count == 1)
+
+        let recoveredRoot = root.appendingPathComponent(try #require(recoveredDirs.first), isDirectory: true)
+        let movedFrame = recoveredRoot.appendingPathComponent("sessions/\(sessionID)/frame.png")
+        let movedCrop = recoveredRoot.appendingPathComponent("fragments/\(fragmentID)/crop.png")
+        #expect(try Data(contentsOf: movedFrame) == frameBytes)
+        #expect(try Data(contentsOf: movedCrop) == cropBytes)
+
+        let sessionsContents = try fm.contentsOfDirectory(atPath: root.appendingPathComponent("sessions").path)
+        let fragmentsContents = try fm.contentsOfDirectory(atPath: root.appendingPathComponent("fragments").path)
+        #expect(sessionsContents.isEmpty)
+        #expect(fragmentsContents.isEmpty)
+    }
+
+    @Test
+    func recoveredPoolRetentionCountsFromRecovery() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("markode-recover-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        _ = try FragmentStore(root: root)
+        let poolURL = root.appendingPathComponent("pool.json")
+        try Data("{corrupt".utf8).write(to: poolURL)
+        let old = Date(timeIntervalSinceNow: -30 * 86_400)
+        try fm.setAttributes([.creationDate: old, .modificationDate: old], ofItemAtPath: poolURL.path)
+
+        let store = try FragmentStore(root: root)
+        _ = try await store.prune(before: Date(timeIntervalSinceNow: -86_400))
+        let names = try fm.contentsOfDirectory(atPath: root.path)
+        #expect(names.contains { $0.hasPrefix("pool.corrupt-") })
+        #expect(names.contains { $0.hasPrefix("recovered-") })
+    }
+
+    @Test
+    func failedRecoveryKeepsDamagedPoolForNextLaunch() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("markode-recover-\(UUID().uuidString)")
+        let fragments = root.appendingPathComponent("fragments")
+        func chmod(_ mode: String) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            process.arguments = [mode, "everyone deny delete", fragments.path]
+            try process.run()
+            process.waitUntilExit()
+            #expect(process.terminationStatus == 0)
+        }
+        defer { try? fm.removeItem(at: root) }
+        _ = try FragmentStore(root: root)
+        try Data("image".utf8).write(to: fragments.appendingPathComponent("kept.png"))
+        let poolURL = root.appendingPathComponent("pool.json")
+        try Data("{corrupt".utf8).write(to: poolURL)
+
+        try chmod("+a")
+        #expect(throws: FragmentStoreError.self) { _ = try FragmentStore(root: root) }
+        #expect(fm.fileExists(atPath: poolURL.path))
+        try chmod("-a")
+
+        let store = try FragmentStore(root: root)
+        #expect(store.didRecoverFromCorruption)
+        let kept = try fm.subpathsOfDirectory(atPath: root.path).filter { $0.hasSuffix("fragments/kept.png") }
+        #expect(kept.count == 1)
+        #expect(kept.first?.hasPrefix("recovered-") == true)
+    }
+
+    @Test
+    func pruneRemovesExpiredRecoveredFoldersAndCorruptPools() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let store = try FragmentStore(root: root)
+        let day: TimeInterval = 86_400
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let cutoff = now.addingTimeInterval(-7 * day)
+        let oldDate = now.addingTimeInterval(-10 * day)
+        let recentDate = now.addingTimeInterval(-1 * day)
+
+        let oldRecovered = root.appendingPathComponent("recovered-100", isDirectory: true)
+        let newRecovered = root.appendingPathComponent("recovered-200", isDirectory: true)
+        let oldCorrupt = root.appendingPathComponent("pool.corrupt-100.json", isDirectory: false)
+        let newCorrupt = root.appendingPathComponent("pool.corrupt-200.json", isDirectory: false)
+
+        try fm.createDirectory(at: oldRecovered, withIntermediateDirectories: true)
+        try fm.createDirectory(at: newRecovered, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: oldCorrupt)
+        try Data("new".utf8).write(to: newCorrupt)
+
+        for url in [oldRecovered, oldCorrupt] {
+            try fm.setAttributes([.creationDate: oldDate, .modificationDate: oldDate], ofItemAtPath: url.path)
+        }
+        for url in [newRecovered, newCorrupt] {
+            try fm.setAttributes([.creationDate: recentDate, .modificationDate: recentDate], ofItemAtPath: url.path)
+        }
+
+        _ = try await store.prune(before: cutoff)
+
+        #expect(!fm.fileExists(atPath: oldRecovered.path))
+        #expect(!fm.fileExists(atPath: oldCorrupt.path))
+        #expect(fm.fileExists(atPath: newRecovered.path))
+        #expect(fm.fileExists(atPath: newCorrupt.path))
+    }
+
+    @Test
+    func deleteRollsBackPoolWhenSaveFails() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let store = try FragmentStore(root: root)
+        let session = CaptureSession(
+            frontmostApp: nil,
+            frameSize: PixelSize(width: 80, height: 60),
+            scale: 2.0,
+            windows: []
+        )
+        let fragment = try await store.addFragment(
+            in: session,
+            framePNG: Data([0x01]),
+            rect: PixelRect(x: 1, y: 1, width: 10, height: 10),
+            note: "keep me",
+            window: nil,
+            region: nil,
+            nearbyText: [],
+            cropPNG: Data([0x02])
+        )
+        let before = await store.snapshot()
+
+        // Replace pool.json with a directory so saving pool.json fails.
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+        try fm.removeItem(at: poolURL)
+        try fm.createDirectory(at: poolURL, withIntermediateDirectories: true)
+
+        await #expect(throws: FragmentStoreError.self) {
+            try await store.delete([fragment.id])
+        }
+
+        #expect(await store.snapshot() == before)
+        #expect(fm.fileExists(atPath: store.cropURL(for: fragment.id).path))
+        #expect(fm.fileExists(atPath: store.frameURL(for: session.id).path))
+    }
+
+    @Test
+    func deleteRemovesReferencingBundlesAndIgnoresUnreadableManifests() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let store = try FragmentStore(root: root)
+        let session = CaptureSession(
+            frontmostApp: nil,
+            frameSize: PixelSize(width: 100, height: 100),
+            scale: 2.0,
+            windows: []
+        )
+        let f1 = try await store.addFragment(
+            in: session,
+            framePNG: Data([0x01]),
+            rect: PixelRect(x: 0, y: 0, width: 20, height: 20),
+            note: "one",
+            window: nil,
+            region: nil,
+            nearbyText: [],
+            cropPNG: Data([0x02])
+        )
+        let f2 = try await store.addFragment(
+            sessionID: session.id,
+            rect: PixelRect(x: 20, y: 20, width: 20, height: 20),
+            note: "two",
+            window: nil,
+            region: nil,
+            nearbyText: [],
+            cropPNG: Data([0x03])
+        )
+
+        let referencingBundle = store.bundlesDirectory.appendingPathComponent("ref-f1", isDirectory: true)
+        let otherBundle = store.bundlesDirectory.appendingPathComponent("ref-f2-only", isDirectory: true)
+        let corruptManifestBundle = store.bundlesDirectory.appendingPathComponent("corrupt-manifest", isDirectory: true)
+        let missingManifestBundle = store.bundlesDirectory.appendingPathComponent("no-manifest", isDirectory: true)
+        for dir in [referencingBundle, otherBundle, corruptManifestBundle, missingManifestBundle] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        try Data(#"{"schema":"markode.bundle/1","items":[{"fragmentID":"\#(f1.id.uuidString)"},{"fragmentID":"\#(f2.id.uuidString)"}]}"#.utf8)
+            .write(to: referencingBundle.appendingPathComponent("manifest.json"))
+        try Data(#"{"schema":"markode.bundle/1","items":[{"fragmentID":"\#(f2.id.uuidString)"}]}"#.utf8)
+            .write(to: otherBundle.appendingPathComponent("manifest.json"))
+        try Data("{not json".utf8)
+            .write(to: corruptManifestBundle.appendingPathComponent("manifest.json"))
+
+        try await store.delete([f1.id])
+
+        #expect(!fm.fileExists(atPath: referencingBundle.path))
+        #expect(fm.fileExists(atPath: otherBundle.path))
+        #expect(fm.fileExists(atPath: corruptManifestBundle.path))
+        #expect(fm.fileExists(atPath: missingManifestBundle.path))
+    }
+
+    @Test
+    func storeAppliesRestrictiveFileModes() async throws {
+        let root = makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let preExistingSessions = root.appendingPathComponent("sessions", isDirectory: true)
+        try fm.createDirectory(at: preExistingSessions, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: preExistingSessions.path)
+
+        let store = try FragmentStore(root: root)
+        let session = CaptureSession(
+            frontmostApp: nil,
+            frameSize: PixelSize(width: 80, height: 60),
+            scale: 2.0,
+            windows: []
+        )
+        let fragment = try await store.addFragment(
+            in: session,
+            framePNG: Data([0x89, 0x50, 0x4E, 0x47]),
+            rect: PixelRect(x: 4, y: 4, width: 20, height: 20),
+            note: "check perms",
+            window: nil,
+            region: nil,
+            nearbyText: [],
+            cropPNG: Data([0x89, 0x50, 0x4E, 0x47])
+        )
+
+        let frameURL = store.frameURL(for: session.id)
+        let cropURL = store.cropURL(for: fragment.id)
+        let poolURL = root.appendingPathComponent("pool.json", isDirectory: false)
+
+        for folder in [
+            root,
+            root.appendingPathComponent("sessions", isDirectory: true),
+            root.appendingPathComponent("fragments", isDirectory: true),
+            root.appendingPathComponent("bundles", isDirectory: true),
+            frameURL.deletingLastPathComponent(),
+            cropURL.deletingLastPathComponent(),
+        ] {
+            #expect(try posixMode(of: folder) == 0o700)
+        }
+
+        for file in [poolURL, frameURL, cropURL] {
+            #expect(try posixMode(of: file) == 0o600)
+        }
     }
 }

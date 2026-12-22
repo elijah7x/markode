@@ -6,6 +6,8 @@ Run:
 """
 
 import hashlib
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -13,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -21,6 +25,9 @@ BUMP_SCRIPT = SCRIPTS_DIR / "bump_version.py"
 FEED_SCRIPT = SCRIPTS_DIR / "make_update_feed.py"
 RELEASE_SCRIPT = SCRIPTS_DIR / "release.sh"
 CHANGELOG_SCRIPT = SCRIPTS_DIR / "build_changelog.py"
+PUBLISH_RELEASE_SCRIPT = SCRIPTS_DIR / "publish_release.sh"
+PUBLISH_FEED_SCRIPT = SCRIPTS_DIR / "publish_update_feed.py"
+PACKAGE_LOCAL_SCRIPT = SCRIPTS_DIR / "package_local.sh"
 
 RELEASE_ENV_KEYS = (
     "MARKODE_TEAM_ID",
@@ -31,6 +38,14 @@ RELEASE_ENV_KEYS = (
     "MARKODE_SIGNING_IDENTITY",
     "MARKODE_ARTIFACTS_ROOT",
     "MARKODE_UPDATE_BASE_URL",
+)
+
+PUBLISH_ENV_KEYS = (
+    "MARKODE_GITHUB_REPO",
+    "MARKODE_TEAM_ID",
+    "MARKODE_RELEASE_VERSION",
+    "MARKODE_ARTIFACTS_ROOT",
+    "RELEASE_REF",
 )
 
 
@@ -129,6 +144,22 @@ def read_raw_text(path):
 def write_raw_text(path, content):
     with path.open("w", encoding="utf-8", newline="") as handle:
         handle.write(content)
+
+
+def write_executable(path, content):
+    write_raw_text(path, content)
+    os.chmod(path, 0o755)
+
+
+def load_publish_feed_module():
+    spec = importlib.util.spec_from_file_location(
+        "markode_publish_update_feed", str(PUBLISH_FEED_SCRIPT)
+    )
+    if spec is None or spec.loader is None:
+        raise AssertionError("Could not load publish_update_feed.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class BumpVersionTests(unittest.TestCase):
@@ -398,11 +429,11 @@ class BumpVersionTests(unittest.TestCase):
 
 
 class MakeUpdateFeedTests(unittest.TestCase):
-    def make_feed_inputs(self):
+    def make_feed_inputs(self, filename="Markode-0.2.0-3.dmg"):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         work = Path(tmp.name)
-        dmg = work / "Markode-0.1.0-2.dmg"
+        dmg = work / filename
         dmg.write_bytes(b"fake-dmg-content")
         out = work / "updates.json"
         return dmg, out
@@ -411,10 +442,10 @@ class MakeUpdateFeedTests(unittest.TestCase):
         self,
         dmg,
         out,
-        version="0.1.0",
-        build="2",
+        version="0.2.0",
+        build="3",
         min_os="15.0",
-        base_url="https://elijah.ac.cn/markode/releases/v0.1.0-2",
+        base_url="https://github.com/elijah7x/markode/releases/download/v0.2.0",
     ):
         return run_cmd(
             [
@@ -437,17 +468,17 @@ class MakeUpdateFeedTests(unittest.TestCase):
 
     def test_accepts_valid_stable_version_build_min_os_and_allowed_hosts(self):
         dmg, out = self.make_feed_inputs()
-        proc = self.run_feed(dmg, out, version="0.1.0", build="2", min_os="15.0")
+        proc = self.run_feed(dmg, out, version="0.2.0", build="3", min_os="15.0")
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         payload = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(payload["schema_version"], 1)
-        self.assertEqual(payload["version"], "0.1.0")
-        self.assertEqual(payload["build"], "2")
+        self.assertEqual(payload["version"], "0.2.0")
+        self.assertEqual(payload["build"], "3")
         self.assertEqual(payload["minimum_system_version"], "15.0")
         self.assertEqual(
             payload["download_url"],
-            "https://elijah.ac.cn/markode/releases/v0.1.0-2/Markode-0.1.0-2.dmg",
+            "https://github.com/elijah7x/markode/releases/download/v0.2.0/Markode-0.2.0-3.dmg",
         )
         self.assertEqual(
             payload["sha256"], hashlib.sha256(b"fake-dmg-content").hexdigest()
@@ -458,16 +489,27 @@ class MakeUpdateFeedTests(unittest.TestCase):
         proc3 = self.run_feed(
             dmg,
             out,
-            version="0.1.0",
-            build="2",
+            version="0.2.0",
+            build="3",
             min_os="15.0.1",
-            base_url="https://github.com:443/elijah7x/markode/releases/download/v0.1.0",
+            base_url="https://github.com:443/elijah7x/markode/releases/download/v0.2.0",
         )
         self.assertEqual(proc3.returncode, 0, proc3.stderr)
         self.assertEqual(
             json.loads(out.read_text(encoding="utf-8"))["minimum_system_version"],
             "15.0.1",
         )
+
+        # Mirror host elijah.ac.cn remains allowed.
+        proc_mirror = self.run_feed(
+            dmg,
+            out,
+            version="0.2.0",
+            build="3",
+            min_os="15.0",
+            base_url="https://elijah.ac.cn/markode/releases/v0.2.0-3",
+        )
+        self.assertEqual(proc_mirror.returncode, 0, proc_mirror.stderr)
 
     def test_rejects_invalid_and_prerelease_versions(self):
         dmg, out = self.make_feed_inputs()
@@ -831,6 +873,805 @@ class ReleaseCheckOnlyTests(unittest.TestCase):
         )
         self.assertNotEqual(preview_after_stable.returncode, 0)
         self.assertIn("v0.2.0", preview_after_stable.stderr)
+
+
+class ReleaseGuardTests(unittest.TestCase):
+    def make_stubbed_release_fixture(
+        self, version="0.2.0", build="3", with_nested_macho=True
+    ):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        root = base / "repo"
+        artifacts = base / "artifacts"
+        stub_bin = base / "bin"
+        log_file = base / "calls.log"
+        root.mkdir(parents=True)
+        artifacts.mkdir(parents=True)
+        stub_bin.mkdir(parents=True)
+
+        scripts = root / "scripts"
+        scripts.mkdir(parents=True)
+        for src in (RELEASE_SCRIPT, CHANGELOG_SCRIPT, FEED_SCRIPT):
+            shutil.copy2(src, scripts / src.name)
+        shutil.copy2(REPO_ROOT / "update-kit.json", root / "update-kit.json")
+        kit_cli = REPO_ROOT / "Packages" / "AppUpdateKit" / "CLI" / "update_kit.py"
+        dest_kit_cli = root / "Packages" / "AppUpdateKit" / "CLI" / "update_kit.py"
+        dest_kit_cli.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(kit_cli, dest_kit_cli)
+
+        write_raw_text(root / "project.yml", render_project_yml(version, build))
+        (root / "CHANGELOG.md").write_text(
+            render_changelog([version]), encoding="utf-8"
+        )
+        init_git_repo(root)
+        git_commit_all(root, "Release %s (%s)" % (version, build))
+        head_commit = run_cmd(["git", "rev-parse", "HEAD"], cwd=root).stdout.strip()
+
+        write_executable(
+            stub_bin / "xcodegen",
+            "#!/bin/sh\nset -eu\nprintf 'xcodegen\\n' >> \"$TEST_LOG\"\n",
+        )
+        nested_line = (
+            "printf 'MACHO_HELPER\\nUNSTRIPPED_DEBUG\\n' > \"$app/Contents/Helpers/Helper\"\n"
+            if with_nested_macho
+            else ""
+        )
+        write_executable(
+            stub_bin / "xcodebuild",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "derived=\"\"\n"
+                "rel_ver=\"%s\"\n"
+                "while [ \"$#\" -gt 0 ]; do\n"
+                "  case \"$1\" in\n"
+                "    -derivedDataPath) derived=\"$2\"; shift 2 ;;\n"
+                "    MARKODE_RELEASE_VERSION=*) rel_ver=\"${1#MARKODE_RELEASE_VERSION=}\"; shift ;;\n"
+                "    *) shift ;;\n"
+                "  esac\n"
+                "done\n"
+                "products=\"$derived/Build/Products/Release\"\n"
+                "app=\"$products/Markode.app\"\n"
+                "mkdir -p \"$app/Contents/MacOS\" \"$app/Contents/Helpers\" "
+                "\"$products/Markode.app.dSYM/Contents/Resources/DWARF\"\n"
+                "cat > \"$app/Contents/Info.plist\" <<EOF\n"
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                "<plist version=\"1.0\">\n"
+                "<dict>\n"
+                "  <key>CFBundleShortVersionString</key>\n"
+                "  <string>%s</string>\n"
+                "  <key>MarkodeReleaseVersion</key>\n"
+                "  <string>$rel_ver</string>\n"
+                "  <key>CFBundleVersion</key>\n"
+                "  <string>%s</string>\n"
+                "</dict>\n"
+                "</plist>\n"
+                "EOF\n"
+                "printf 'MACHO_MAIN\\nUNSTRIPPED_DEBUG\\n' > \"$app/Contents/MacOS/Markode\"\n"
+                "%s"
+                "printf 'DSYM\\n' > \"$products/Markode.app.dSYM/Contents/Resources/DWARF/Markode\"\n"
+                "printf 'xcodebuild\\n' >> \"$TEST_LOG\"\n"
+                % (version, version, build, nested_line)
+            ),
+        )
+        write_executable(
+            stub_bin / "lipo",
+            "#!/bin/sh\nset -eu\nprintf 'arm64\\n'\n",
+        )
+        write_executable(
+            stub_bin / "file",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "target=\"\"\n"
+                "for arg in \"$@\"; do target=\"$arg\"; done\n"
+                "case \"$(basename \"$target\")\" in\n"
+                "  Markode|Helper) printf 'Mach-O 64-bit executable arm64\\n' ;;\n"
+                "  *) printf 'ASCII text\\n' ;;\n"
+                "esac\n"
+            ),
+        )
+        write_executable(
+            stub_bin / "strip",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "printf 'strip %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                "printf 'STRIPPED\\n' > \"$2\"\n"
+            ),
+        )
+        write_executable(
+            stub_bin / "nm",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "printf 'nm %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                "target=\"$2\"\n"
+                "if grep -q 'UNSTRIPPED_DEBUG' \"$target\" 2>/dev/null; then\n"
+                "  printf '0000000000000000 - 00 0001   OSO /Users/builder/DerivedData/a.o\\n'\n"
+                "elif [ \"${TEST_NM_LEAK:-0}\" = \"1\" ]; then\n"
+                "  printf '0000000000000000 - 00 0001   OSO /Users/builder/leaked.o\\n'\n"
+                "else\n"
+                "  printf '0000000100000000 T _main\\n'\n"
+                "fi\n"
+            ),
+        )
+        write_executable(
+            stub_bin / "strings",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "printf 'strings %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                "base=\"$(basename \"$1\")\"\n"
+                "if [ \"${TEST_STRINGS_LEAK:-0}\" = \"1\" ] && [ \"$base\" = \"Markode\" ]; then\n"
+                "  printf '/Users/builder/Markode/App.swift\\n'\n"
+                "elif [ \"${TEST_NESTED_STRINGS_LEAK:-0}\" = \"1\" ] && [ \"$base\" = \"Helper\" ]; then\n"
+                "  printf '/Users/builder/Markode/Helper.swift\\n'\n"
+                "else\n"
+                "  printf 'Markode\\n'\n"
+                "fi\n"
+            ),
+        )
+        write_executable(
+            stub_bin / "codesign",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "printf 'codesign %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                "for arg in \"$@\"; do\n"
+                "  if [ \"$arg\" = \"-dv\" ]; then\n"
+                "    printf 'CodeDirectory v=20500 flags=0x10000(runtime)\\n' >&2\n"
+                "    printf 'Authority=Developer ID Application: Test Signer (5WF7HRPLRX)\\n' >&2\n"
+                "    printf 'Timestamp=2026-12-22 00:00:00 +0000\\n' >&2\n"
+                "    exit 0\n"
+                "  fi\n"
+                "done\n"
+                "exit 0\n"
+            ),
+        )
+        write_executable(
+            stub_bin / "diskutil",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "printf 'diskutil %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                "out=\"\"\n"
+                "for arg in \"$@\"; do out=\"$arg\"; done\n"
+                "printf 'FAKE_DMG_PRE_STAPLE\\n' > \"$out\"\n"
+            ),
+        )
+        write_executable(
+            stub_bin / "xcrun",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "printf 'xcrun %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                "if [ \"${1:-}\" = \"stapler\" ] && [ \"${2:-}\" = \"staple\" ]; then\n"
+                "  printf 'STAPLED_TICKET\\n' >> \"$3\"\n"
+                "fi\n"
+            ),
+        )
+        write_executable(
+            stub_bin / "spctl",
+            "#!/bin/sh\nset -eu\nprintf 'spctl %s\\n' \"$*\" >> \"$TEST_LOG\"\n",
+        )
+        return root, artifacts, stub_bin, log_file, head_commit
+
+    def run_stubbed_release(self, root, artifacts, stub_bin, log_file, extra_env=None):
+        env = os.environ.copy()
+        for key in RELEASE_ENV_KEYS:
+            env.pop(key, None)
+        env["PATH"] = str(stub_bin) + os.pathsep + env.get("PATH", "")
+        env["MARKODE_SIGNING_IDENTITY"] = "AABBCCDDEEFF00112233445566778899AABBCCDD"
+        env["NOTARY_PROFILE"] = "TestNotary"
+        env["MARKODE_ARTIFACTS_ROOT"] = str(artifacts)
+        env["TEST_LOG"] = str(log_file)
+        if extra_env:
+            env.update(extra_env)
+        return run_cmd(
+            ["/bin/bash", str(root / "scripts" / "release.sh")],
+            cwd=root,
+            env=env,
+        )
+
+    def test_strip_before_codesign_post_staple_manifest_and_default_base_url(self):
+        root, artifacts, stub_bin, log_file, head_commit = (
+            self.make_stubbed_release_fixture("0.2.0", "3")
+        )
+        proc = self.run_stubbed_release(root, artifacts, stub_bin, log_file)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        calls = log_file.read_text(encoding="utf-8").splitlines()
+        strip_indices = [i for i, line in enumerate(calls) if line.startswith("strip -S ")]
+        codesign_indices = [i for i, line in enumerate(calls) if line.startswith("codesign ")]
+        self.assertEqual(len(strip_indices), 2, calls)
+        self.assertTrue(codesign_indices, calls)
+        self.assertLess(max(strip_indices), min(codesign_indices), calls)
+        self.assertTrue(
+            any(line.endswith("Contents/MacOS/Markode") for line in calls if line.startswith("strip -S "))
+        )
+        self.assertTrue(
+            any(line.endswith("Contents/Helpers/Helper") for line in calls if line.startswith("strip -S "))
+        )
+
+        dmg_path = artifacts / "local-packages" / "Markode-0.2.0-3.dmg"
+        manifest_path = Path(str(dmg_path) + ".json")
+        self.assertTrue(manifest_path.is_file())
+
+        expected_post_staple = hashlib.sha256(
+            b"FAKE_DMG_PRE_STAPLE\nSTAPLED_TICKET\n"
+        ).hexdigest()
+        pre_staple = hashlib.sha256(b"FAKE_DMG_PRE_STAPLE\n").hexdigest()
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["commit"], head_commit)
+        self.assertEqual(manifest["release_version"], "0.2.0")
+        self.assertEqual(manifest["build"], "3")
+        self.assertEqual(manifest["sha256"], expected_post_staple)
+        self.assertNotEqual(manifest["sha256"], pre_staple)
+
+        feed_path = artifacts / "local-packages" / "markode" / "0.2.0-3" / "updates.json"
+        feed = json.loads(feed_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            feed["download_url"],
+            "https://github.com/elijah7x/markode/releases/download/v0.2.0/Markode-0.2.0-3.dmg",
+        )
+        self.assertEqual(feed["sha256"], expected_post_staple)
+
+        # Also verify release succeeds when there are no nested Mach-Os (bash 3.2 empty array safety).
+        root_no_nested, artifacts_nn, stub_bin_nn, log_file_nn, _ = (
+            self.make_stubbed_release_fixture("0.2.0", "3", with_nested_macho=False)
+        )
+        proc_nn = self.run_stubbed_release(
+            root_no_nested, artifacts_nn, stub_bin_nn, log_file_nn
+        )
+        self.assertEqual(proc_nn.returncode, 0, proc_nn.stderr)
+
+    def test_fails_when_nm_or_strings_still_shows_users_path(self):
+        cases = (
+            ("nm_leak", {"TEST_NM_LEAK": "1"}, "nm -ap"),
+            ("strings_main_leak", {"TEST_STRINGS_LEAK": "1"}, "strings"),
+            ("strings_nested_leak", {"TEST_NESTED_STRINGS_LEAK": "1"}, "strings"),
+        )
+        for label, extra_env, expected_tool in cases:
+            with self.subTest(case=label):
+                root, artifacts, stub_bin, log_file, _ = (
+                    self.make_stubbed_release_fixture("0.2.0", "3")
+                )
+                proc = self.run_stubbed_release(
+                    root, artifacts, stub_bin, log_file, extra_env=extra_env
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("/Users/", proc.stderr)
+                self.assertIn(expected_tool, proc.stderr)
+                calls = log_file.read_text(encoding="utf-8").splitlines()
+                self.assertFalse(
+                    any(line.startswith("codesign ") for line in calls), calls
+                )
+
+
+class PackageLocalGuardTests(unittest.TestCase):
+    def test_package_local_strips_and_rejects_users_leak_before_install(self):
+        for label, extra_env in (
+            ("nm_leak", {"TEST_NM_LEAK": "1"}),
+            ("strings_leak", {"TEST_STRINGS_LEAK": "1"}),
+        ):
+            with self.subTest(case=label):
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                base = Path(tmp.name).resolve()
+                root = base / "repo"
+                stub_bin = base / "bin"
+                log_file = base / "calls.log"
+                (root / "scripts").mkdir(parents=True)
+                stub_bin.mkdir(parents=True)
+
+                shutil.copy2(PACKAGE_LOCAL_SCRIPT, root / "scripts" / "package_local.sh")
+                write_raw_text(root / "project.yml", render_project_yml("0.2.0", "3"))
+
+                write_executable(stub_bin / "pgrep", "#!/bin/sh\nexit 1\n")
+                write_executable(stub_bin / "xcodegen", "#!/bin/sh\nexit 0\n")
+                write_executable(
+                    stub_bin / "xcodebuild",
+                    (
+                        "#!/bin/sh\n"
+                        "set -eu\n"
+                        "derived=\"\"\n"
+                        "rel_ver=\"0.2.0\"\n"
+                        "while [ \"$#\" -gt 0 ]; do\n"
+                        "  case \"$1\" in\n"
+                        "    -derivedDataPath) derived=\"$2\"; shift 2 ;;\n"
+                        "    MARKODE_RELEASE_VERSION=*) rel_ver=\"${1#MARKODE_RELEASE_VERSION=}\"; shift ;;\n"
+                        "    *) shift ;;\n"
+                        "  esac\n"
+                        "done\n"
+                        "app=\"$derived/Build/Products/Release/Markode.app\"\n"
+                        "mkdir -p \"$app/Contents/MacOS\" \"$app/Contents/Helpers\"\n"
+                        "cat > \"$app/Contents/Info.plist\" <<EOF\n"
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                        "<plist version=\"1.0\">\n"
+                        "<dict>\n"
+                        "  <key>CFBundleShortVersionString</key>\n"
+                        "  <string>0.2.0</string>\n"
+                        "  <key>MarkodeReleaseVersion</key>\n"
+                        "  <string>$rel_ver</string>\n"
+                        "  <key>CFBundleVersion</key>\n"
+                        "  <string>3</string>\n"
+                        "</dict>\n"
+                        "</plist>\n"
+                        "EOF\n"
+                        "printf 'MACHO\\n' > \"$app/Contents/MacOS/Markode\"\n"
+                        "printf 'MACHO\\n' > \"$app/Contents/Helpers/Helper\"\n"
+                    ),
+                )
+                write_executable(
+                    stub_bin / "codesign",
+                    (
+                        "#!/bin/sh\n"
+                        "set -eu\n"
+                        "printf 'codesign %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                        "for arg in \"$@\"; do\n"
+                        "  case \"$arg\" in\n"
+                        "    --extract-certificates=*)\n"
+                        "      prefix=\"${arg#--extract-certificates=}\"\n"
+                        "      printf 'FAKE_DER_CERT' > \"${prefix}0\"\n"
+                        "      exit 0\n"
+                        "      ;;\n"
+                        "    -dv)\n"
+                        "      printf 'CodeDirectory v=20500 flags=0x10000(runtime)\\n' >&2\n"
+                        "      printf 'Authority=Developer ID Application: Test Signer (5WF7HRPLRX)\\n' >&2\n"
+                        "      printf 'Timestamp=2026-12-22 00:00:00 +0000\\n' >&2\n"
+                        "      exit 0\n"
+                        "      ;;\n"
+                        "  esac\n"
+                        "done\n"
+                        "exit 0\n"
+                    ),
+                )
+                write_executable(
+                    stub_bin / "file",
+                    (
+                        "#!/bin/sh\n"
+                        "set -eu\n"
+                        "target=\"\"\n"
+                        "for arg in \"$@\"; do target=\"$arg\"; done\n"
+                        "case \"$(basename \"$target\")\" in\n"
+                        "  Markode|Helper) printf 'Mach-O 64-bit executable arm64\\n' ;;\n"
+                        "  *) printf 'ASCII text\\n' ;;\n"
+                        "esac\n"
+                    ),
+                )
+                write_executable(
+                    stub_bin / "strip",
+                    "#!/bin/sh\nset -eu\nprintf 'strip %s\\n' \"$*\" >> \"$TEST_LOG\"\n",
+                )
+                write_executable(
+                    stub_bin / "nm",
+                    (
+                        "#!/bin/sh\n"
+                        "set -eu\n"
+                        "if [ \"${TEST_NM_LEAK:-0}\" = \"1\" ]; then\n"
+                        "  printf '0000000000000000 - 00 0001   OSO /Users/builder/leak.o\\n'\n"
+                        "else\n"
+                        "  printf '0000000100000000 T _main\\n'\n"
+                        "fi\n"
+                    ),
+                )
+                write_executable(
+                    stub_bin / "strings",
+                    (
+                        "#!/bin/sh\n"
+                        "set -eu\n"
+                        "if [ \"${TEST_STRINGS_LEAK:-0}\" = \"1\" ]; then\n"
+                        "  printf '/Users/builder/leak.swift\\n'\n"
+                        "else\n"
+                        "  printf 'Markode\\n'\n"
+                        "fi\n"
+                    ),
+                )
+
+                env = os.environ.copy()
+                env.pop("MARKODE_RELEASE_VERSION", None)
+                env["PATH"] = str(stub_bin) + os.pathsep + env.get("PATH", "")
+                env["TEST_LOG"] = str(log_file)
+                env.update(extra_env)
+
+                proc = run_cmd(
+                    ["/usr/bin/env", "zsh", str(root / "scripts" / "package_local.sh")],
+                    cwd=root,
+                    env=env,
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("/Users/", proc.stderr)
+                calls = log_file.read_text(encoding="utf-8").splitlines()
+                self.assertTrue(
+                    any(line.startswith("strip -S ") for line in calls), calls
+                )
+
+
+class PublishReleaseGuardTests(unittest.TestCase):
+    def make_publish_fixture(self, version="0.2.0", build="3"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        origin = base / "origin.git"
+        root = base / "repo"
+        artifacts = base / "artifacts"
+        stub_bin = base / "bin"
+        origin.mkdir(parents=True)
+        root.mkdir(parents=True)
+        artifacts.mkdir(parents=True)
+        stub_bin.mkdir(parents=True)
+
+        bare_proc = run_cmd(["git", "init", "--bare"], cwd=origin)
+        self.assertEqual(bare_proc.returncode, 0, bare_proc.stderr)
+
+        scripts = root / "scripts"
+        scripts.mkdir(parents=True)
+        for src in (PUBLISH_RELEASE_SCRIPT, CHANGELOG_SCRIPT):
+            shutil.copy2(src, scripts / src.name)
+        kit_cli = REPO_ROOT / "Packages" / "AppUpdateKit" / "CLI" / "update_kit.py"
+        dest_kit_cli = root / "Packages" / "AppUpdateKit" / "CLI" / "update_kit.py"
+        dest_kit_cli.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(kit_cli, dest_kit_cli)
+
+        write_raw_text(root / "project.yml", render_project_yml(version, build))
+        (root / "CHANGELOG.md").write_text(
+            render_changelog([version]), encoding="utf-8"
+        )
+        init_git_repo(root)
+        git_commit_all(root, "Release %s (%s)" % (version, build))
+        recorded_commit = run_cmd(["git", "rev-parse", "HEAD"], cwd=root).stdout.strip()
+
+        add_remote = run_cmd(
+            ["git", "remote", "add", "origin", str(origin)], cwd=root
+        )
+        self.assertEqual(add_remote.returncode, 0, add_remote.stderr)
+        push_head = run_cmd(
+            ["git", "push", "origin", "HEAD:refs/heads/main"], cwd=root
+        )
+        self.assertEqual(push_head.returncode, 0, push_head.stderr)
+
+        dmg_path = artifacts / ("Markode-%s-%s.dmg" % (version, build))
+        dmg_bytes = b"notarized-markode-dmg"
+        dmg_path.write_bytes(dmg_bytes)
+        dmg_sha256 = hashlib.sha256(dmg_bytes).hexdigest()
+        manifest_path = Path(str(dmg_path) + ".json")
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "commit": recorded_commit,
+                    "release_version": version,
+                    "version": version,
+                    "build": build,
+                    "channel": "stable",
+                    "dmg": dmg_path.name,
+                    "sha256": dmg_sha256,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        for tool in ("codesign", "xcrun", "spctl"):
+            write_executable(stub_bin / tool, "#!/bin/sh\nexit 0\n")
+
+        return root, origin, dmg_path, manifest_path, stub_bin, recorded_commit
+
+    def run_publish_dry_run(self, root, dmg_path, stub_bin):
+        env = os.environ.copy()
+        for key in PUBLISH_ENV_KEYS:
+            env.pop(key, None)
+        env["PATH"] = str(stub_bin) + os.pathsep + env.get("PATH", "")
+        return run_cmd(
+            [
+                "/bin/bash",
+                str(root / "scripts" / "publish_release.sh"),
+                "--dmg",
+                str(dmg_path),
+                "--dry-run",
+            ],
+            cwd=root,
+            env=env,
+        )
+
+    def test_requires_manifest_and_matching_sha256(self):
+        root, _, dmg_path, manifest_path, stub_bin, recorded_commit = (
+            self.make_publish_fixture("0.2.0", "3")
+        )
+        git_tag(root, "v0.2.0")
+        push_tag = run_cmd(["git", "push", "origin", "v0.2.0"], cwd=root)
+        self.assertEqual(push_tag.returncode, 0, push_tag.stderr)
+
+        original_manifest = manifest_path.read_text(encoding="utf-8")
+
+        # Missing <dmg>.json fails.
+        manifest_path.unlink()
+        missing = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn(".dmg.json", missing.stderr)
+
+        # Mismatched sha256 fails.
+        tampered = json.loads(original_manifest)
+        tampered["sha256"] = "0" * 64
+        manifest_path.write_text(json.dumps(tampered) + "\n", encoding="utf-8")
+        bad_sha = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertNotEqual(bad_sha.returncode, 0)
+        self.assertIn("SHA-256", bad_sha.stderr)
+
+        # Mismatched build fails.
+        bad_build_data = json.loads(original_manifest)
+        bad_build_data["build"] = "99"
+        manifest_path.write_text(json.dumps(bad_build_data) + "\n", encoding="utf-8")
+        bad_build = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertNotEqual(bad_build.returncode, 0)
+        self.assertIn("build", bad_build.stderr)
+
+        # Restored valid manifest passes and emits --verify-tag.
+        manifest_path.write_text(original_manifest, encoding="utf-8")
+        ok = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("--verify-tag", ok.stdout)
+        self.assertIn(recorded_commit, ok.stdout)
+
+    def test_requires_tag_locally_and_on_origin_at_recorded_commit(self):
+        root, _, dmg_path, _, stub_bin, recorded_commit = (
+            self.make_publish_fixture("0.2.0", "3")
+        )
+
+        # No tag anywhere fails.
+        no_tag = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertNotEqual(no_tag.returncode, 0)
+        self.assertIn("does not exist locally", no_tag.stderr)
+
+        # Tag locally only (not on origin) fails.
+        git_tag(root, "v0.2.0")
+        local_only = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertNotEqual(local_only.returncode, 0)
+        self.assertIn("does not exist on origin", local_only.stderr)
+
+        # Tag pointing to wrong commit locally and on origin fails.
+        (root / "extra.txt").write_text("next commit\n", encoding="utf-8")
+        git_commit_all(root, "Commit after DMG")
+        git_tag(root, "v0.2.0", force=True)
+        push_wrong = run_cmd(["git", "push", "origin", "v0.2.0"], cwd=root)
+        self.assertEqual(push_wrong.returncode, 0, push_wrong.stderr)
+
+        wrong_commit = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertNotEqual(wrong_commit.returncode, 0)
+        self.assertIn("differs from recorded DMG commit", wrong_commit.stderr)
+
+        # Annotated tag on recorded commit pushed to origin succeeds even after
+        # deleting local tag (verifying offline git fetch --tags origin).
+        retag = run_cmd(
+            ["git", "tag", "-f", "-a", "v0.2.0", "-m", "Release v0.2.0", recorded_commit],
+            cwd=root,
+        )
+        self.assertEqual(retag.returncode, 0, retag.stderr)
+        push_good = run_cmd(["git", "push", "--force", "origin", "v0.2.0"], cwd=root)
+        self.assertEqual(push_good.returncode, 0, push_good.stderr)
+        del_local = run_cmd(["git", "tag", "-d", "v0.2.0"], cwd=root)
+        self.assertEqual(del_local.returncode, 0, del_local.stderr)
+
+        ok = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("--verify-tag", ok.stdout)
+
+        # Divergent local tag (HEAD vs origin's recorded_commit) fails.
+        git_tag(root, "v0.2.0", force=True)
+        diverged = self.run_publish_dry_run(root, dmg_path, stub_bin)
+        self.assertNotEqual(diverged.returncode, 0)
+
+
+class _FakeHTTPResponse:
+    def __init__(self, status=200, headers=None, url="https://release-assets.githubusercontent.com/dmg"):
+        self.status = status
+        self.headers = headers or {}
+        self._url = url
+
+    def getcode(self):
+        return self.status
+
+    def geturl(self):
+        return self._url
+
+    def read(self, _size=-1):
+        return b"x"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class PublishUpdateFeedGuardTests(unittest.TestCase):
+    def make_feed_fixture(self, version="0.2.0", build="3"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name).resolve()
+        dmg_bytes = b"notarized-stable-dmg-bytes"
+        dmg_name = "Markode-%s-%s.dmg" % (version, build)
+        dmg_path = work / dmg_name
+        dmg_path.write_bytes(dmg_bytes)
+        sha256 = hashlib.sha256(dmg_bytes).hexdigest()
+        size = len(dmg_bytes)
+        download_url = (
+            "https://github.com/elijah7x/markode/releases/download/v%s/%s"
+            % (version, dmg_name)
+        )
+        feed_data = {
+            "schema_version": 1,
+            "version": version,
+            "build": build,
+            "minimum_system_version": "15.0",
+            "download_url": download_url,
+            "sha256": sha256,
+            "size": size,
+            "notes": "Release notes for %s" % version,
+            "published_at": "2026-12-22T00:00:00Z",
+        }
+        feed_path = work / "updates.json"
+        feed_path.write_text(json.dumps(feed_data, indent=2) + "\n", encoding="utf-8")
+        return feed_path, dmg_path, feed_data
+
+    def test_offline_flag_works_for_dry_run_and_requires_dry_run(self):
+        feed_path, dmg_path, _ = self.make_feed_fixture("0.2.0", "3")
+
+        ok = run_cmd(
+            [
+                sys.executable,
+                str(PUBLISH_FEED_SCRIPT),
+                "--feed",
+                str(feed_path),
+                "--dmg",
+                str(dmg_path),
+                "--dry-run",
+                "--offline",
+            ]
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("skipped (--offline)", ok.stdout)
+
+        bad = run_cmd(
+            [
+                sys.executable,
+                str(PUBLISH_FEED_SCRIPT),
+                "--feed",
+                str(feed_path),
+                "--dmg",
+                str(dmg_path),
+                "--offline",
+            ]
+        )
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("--offline requires --dry-run", bad.stderr)
+
+    def test_refuses_mismatched_github_asset_or_unreachable_download_url(self):
+        mod = load_publish_feed_module()
+        feed_path, dmg_path, feed = self.make_feed_fixture("0.2.0", "3")
+        valid_asset = {
+            "name": dmg_path.name,
+            "state": "uploaded",
+            "size": feed["size"],
+            "digest": "sha256:" + feed["sha256"],
+            "browser_download_url": feed["download_url"],
+        }
+        valid_release = {
+            "tag_name": "v0.2.0",
+            "draft": False,
+            "prerelease": False,
+            "assets": [valid_asset],
+        }
+
+        # Missing GitHub release -> refused.
+        with mock.patch.object(mod, "gh_api", return_value=None):
+            with self.assertRaises(RuntimeError):
+                mod.verify_github_release_asset("elijah7x/markode", feed)
+
+        # Draft or prerelease -> refused.
+        for bad_release in (
+            dict(valid_release, draft=True),
+            dict(valid_release, prerelease=True),
+            dict(valid_release, assets=[]),
+        ):
+            with mock.patch.object(mod, "gh_api", return_value=bad_release):
+                with self.assertRaises(ValueError):
+                    mod.verify_github_release_asset("elijah7x/markode", feed)
+
+        # Asset size mismatch, missing digest, wrong digest -> refused.
+        for bad_asset in (
+            dict(valid_asset, size=feed["size"] + 1),
+            dict(valid_asset, digest=None),
+            dict(valid_asset, digest="sha256:" + ("0" * 64)),
+            dict(valid_asset, browser_download_url="https://github.com/elijah7x/markode/releases/download/v0.2.0/Wrong.dmg"),
+        ):
+            rel = dict(valid_release, assets=[bad_asset])
+            with mock.patch.object(mod, "gh_api", return_value=rel):
+                with self.assertRaises(ValueError):
+                    mod.verify_github_release_asset("elijah7x/markode", feed)
+
+        # Unreachable download URL (404 / URLError) -> refused.
+        err_404 = urllib.error.HTTPError(
+            feed["download_url"], 404, "Not Found", {}, io.BytesIO(b"")
+        )
+        with mock.patch.object(mod.urllib.request, "urlopen", side_effect=err_404):
+            with self.assertRaises(RuntimeError):
+                mod.verify_download_url(feed["download_url"], feed["size"])
+
+        with mock.patch.object(
+            mod.urllib.request,
+            "urlopen",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            with self.assertRaises(RuntimeError):
+                mod.verify_download_url(feed["download_url"], feed["size"])
+
+        # Size mismatch in HTTP response -> refused.
+        wrong_len_resp = _FakeHTTPResponse(
+            status=200, headers={"Content-Length": str(feed["size"] + 10)}
+        )
+        with mock.patch.object(mod.urllib.request, "urlopen", return_value=wrong_len_resp):
+            with self.assertRaises(ValueError):
+                mod.verify_download_url(feed["download_url"], feed["size"])
+
+        # HEAD 405 -> falls back to ranged GET 206 with Content-Range matching size.
+        err_405 = urllib.error.HTTPError(
+            feed["download_url"], 405, "Method Not Allowed", {}, io.BytesIO(b"")
+        )
+        ranged_ok = _FakeHTTPResponse(
+            status=206,
+            headers={"Content-Range": "bytes 0-0/%d" % feed["size"]},
+        )
+        with mock.patch.object(
+            mod.urllib.request, "urlopen", side_effect=[err_405, ranged_ok]
+        ):
+            status, reported_size, _ = mod.verify_download_url(
+                feed["download_url"], feed["size"]
+            )
+            self.assertEqual(status, 206)
+            self.assertEqual(reported_size, feed["size"])
+
+        # Full dry-run and publish succeed when asset digest/size and URL match.
+        def fake_gh_api(repo, endpoint, payload=None, method=None, optional=False):
+            if endpoint == "releases/tags/v0.2.0":
+                return valid_release
+            if endpoint == "pages":
+                return {"source": {"branch": "gh-pages", "path": "/"}, "cname": None}
+            if endpoint == "git/ref/heads/gh-pages":
+                return None
+            if endpoint == "git/blobs":
+                return {"sha": "blobsha123"}
+            if endpoint == "git/trees":
+                return {"sha": "treesha123"}
+            if endpoint == "git/commits":
+                return {"sha": "commitsha123"}
+            if endpoint == "git/refs":
+                return {"ref": "refs/heads/gh-pages"}
+            raise AssertionError("Unexpected gh_api call: %s" % endpoint)
+
+        ok_resp = _FakeHTTPResponse(
+            status=200, headers={"Content-Length": str(feed["size"])}
+        )
+        with mock.patch.object(mod, "gh_api", side_effect=fake_gh_api), mock.patch.object(
+            mod.urllib.request, "urlopen", return_value=ok_resp
+        ):
+            self.assertEqual(
+                mod.main(
+                    ["--feed", str(feed_path), "--dmg", str(dmg_path), "--dry-run"]
+                ),
+                0,
+            )
+            self.assertEqual(
+                mod.main(["--feed", str(feed_path), "--dmg", str(dmg_path)]),
+                0,
+            )
 
 
 if __name__ == "__main__":

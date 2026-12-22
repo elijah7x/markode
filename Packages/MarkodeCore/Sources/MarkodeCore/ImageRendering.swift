@@ -36,22 +36,28 @@ public enum ImageRendering {
         return mutableData as Data
     }
 
+    private static var noCacheImageOptions: CFDictionary {
+        [kCGImageSourceShouldCache: false] as CFDictionary
+    }
+
     public static func loadImage(at url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        let options = noCacheImageOptions
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
               CGImageSourceGetCount(source) > 0
         else {
             return nil
         }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
     }
 
     public static func loadImage(data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+        let options = noCacheImageOptions
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
               CGImageSourceGetCount(source) > 0
         else {
             return nil
         }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
     }
 
     /// `rect` grown by `padding` pixels on every side and clamped to the image; nil when empty.
@@ -63,12 +69,11 @@ public enum ImageRendering {
         return image.cropping(to: clamped.cgRect)
     }
 
-    /// Pixelates (mosaics) each rectangle in top-left frame pixels into a new sRGB image.
-    /// Empty or out-of-bounds rectangles are ignored; returns `image` unchanged when no pixels are covered.
-    public static func pixelated(
+    /// Fills each rectangle (in top-left frame pixels) with opaque sRGB (0.16, 0.17, 0.19).
+    /// Empty or out-of-bounds rectangles are ignored; returns `image` unchanged when nothing is covered.
+    public static func redacted(
         _ image: CGImage,
-        rects: [PixelRect],
-        blockSize: Int = 16
+        rects: [PixelRect]
     ) -> CGImage? {
         let width = image.width
         let height = image.height
@@ -97,67 +102,20 @@ public enum ImageRendering {
         }
 
         context.setBlendMode(.copy)
+        context.setShouldAntialias(false)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        guard let rawData = context.data else {
-            return nil
-        }
-
-        // CGBitmapContext backing memory stores rows top-to-bottom: row 0 corresponds to top-left y = 0.
-        let bytesPerRow = context.bytesPerRow
-        let buffer = rawData.bindMemory(to: UInt8.self, capacity: bytesPerRow * height)
-        let step = max(2, blockSize)
-
+        let maskColor = CGColor(srgbRed: 0.16, green: 0.17, blue: 0.19, alpha: 1.0)
+        context.setFillColor(maskColor)
         for rect in clampedRects {
-            let xStart = rect.x
-            let xEnd = rect.x + rect.width
-            let yStart = rect.y
-            let yEnd = rect.y + rect.height
-
-            var by = yStart
-            while by < yEnd {
-                let blockMaxY = min(by + step, yEnd)
-                var bx = xStart
-                while bx < xEnd {
-                    let blockMaxX = min(bx + step, xEnd)
-                    let count = (blockMaxX - bx) * (blockMaxY - by)
-                    var sumR = 0
-                    var sumG = 0
-                    var sumB = 0
-                    var sumA = 0
-
-                    for py in by..<blockMaxY {
-                        let rowOffset = py * bytesPerRow
-                        for px in bx..<blockMaxX {
-                            let offset = rowOffset + px * 4
-                            sumR += Int(buffer[offset])
-                            sumG += Int(buffer[offset + 1])
-                            sumB += Int(buffer[offset + 2])
-                            sumA += Int(buffer[offset + 3])
-                        }
-                    }
-
-                    let half = count / 2
-                    let avgR = UInt8((sumR + half) / count)
-                    let avgG = UInt8((sumG + half) / count)
-                    let avgB = UInt8((sumB + half) / count)
-                    let avgA = UInt8((sumA + half) / count)
-
-                    for py in by..<blockMaxY {
-                        let rowOffset = py * bytesPerRow
-                        for px in bx..<blockMaxX {
-                            let offset = rowOffset + px * 4
-                            buffer[offset] = avgR
-                            buffer[offset + 1] = avgG
-                            buffer[offset + 2] = avgB
-                            buffer[offset + 3] = avgA
-                        }
-                    }
-
-                    bx = blockMaxX
-                }
-                by = blockMaxY
-            }
+            // Convert top-left pixel coordinates to Core Graphics' bottom-left origin.
+            let cgRect = CGRect(
+                x: rect.x,
+                y: height - (rect.y + rect.height),
+                width: rect.width,
+                height: rect.height
+            )
+            context.fill(cgRect)
         }
 
         return context.makeImage()
