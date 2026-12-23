@@ -141,7 +141,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 required_tools=(git python3)
 if [[ $check_only -eq 0 ]]; then
-    required_tools+=(xcodegen xcodebuild codesign security diskutil lipo shasum ditto strip nm strings file)
+    required_tools+=(xcodegen xcodebuild codesign security hdiutil lipo shasum ditto strip nm strings file)
     if [[ $skip_notarize -eq 0 ]]; then
         required_tools+=(xcrun spctl)
     fi
@@ -520,7 +520,6 @@ esac
 
 release_dir="$artifacts/local-packages/markode/$release_version-$build_number"
 derived_data="$release_dir/DerivedData"
-stage="$release_dir/DMG"
 dmg="$artifacts/local-packages/Markode-$release_version-$build_number.dmg"
 dmg_manifest="${dmg}.json"
 mkdir -p "$release_dir"
@@ -653,15 +652,8 @@ grep -q 'flags=.*runtime' <<<"$sign_details" || {
     exit 1
 }
 
-rm -rf "$stage"
-mkdir -p "$stage"
-ditto "$app" "$stage/Markode.app"
-if [[ -f "$root/LICENSE" ]]; then
-    cp "$root/LICENSE" "$stage/LICENSE"
-fi
-ln -s /Applications "$stage/Applications"
 rm -f "$dmg" "$dmg_manifest"
-diskutil image create from --format ULMO --volumeName "Markode" "$stage" "$dmg"
+"$root/scripts/package_dmg.sh" --app "$app" --output "$dmg"
 
 # Sign the DMG itself so codesign --verify and spctl assess the primary signature.
 codesign --force --timestamp --sign "$identity" "$dmg"

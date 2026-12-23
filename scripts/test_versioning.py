@@ -888,6 +888,20 @@ class ReleaseGuardTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         for src in (RELEASE_SCRIPT, CHANGELOG_SCRIPT, FEED_SCRIPT):
             shutil.copy2(src, scripts / src.name)
+        write_executable(
+            scripts / "package_dmg.sh",
+            (
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "printf 'package_dmg %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
+                "out=\"\"\n"
+                "while [ $# -gt 0 ]; do\n"
+                "  case \"$1\" in --output) out=\"$2\"; shift ;; esac\n"
+                "  shift\n"
+                "done\n"
+                "printf 'FAKE_DMG_PRE_STAPLE\\n' > \"$out\"\n"
+            ),
+        )
         shutil.copy2(REPO_ROOT / "update-kit.json", root / "update-kit.json")
         kit_cli = REPO_ROOT / "Packages" / "AppUpdateKit" / "CLI" / "update_kit.py"
         dest_kit_cli = root / "Packages" / "AppUpdateKit" / "CLI" / "update_kit.py"
@@ -1024,17 +1038,6 @@ class ReleaseGuardTests(unittest.TestCase):
                 "  fi\n"
                 "done\n"
                 "exit 0\n"
-            ),
-        )
-        write_executable(
-            stub_bin / "diskutil",
-            (
-                "#!/bin/sh\n"
-                "set -eu\n"
-                "printf 'diskutil %s\\n' \"$*\" >> \"$TEST_LOG\"\n"
-                "out=\"\"\n"
-                "for arg in \"$@\"; do out=\"$arg\"; done\n"
-                "printf 'FAKE_DMG_PRE_STAPLE\\n' > \"$out\"\n"
             ),
         )
         write_executable(

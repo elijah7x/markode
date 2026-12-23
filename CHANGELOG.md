@@ -2,6 +2,20 @@
 
 All notable changes to Markode are documented in this file.
 
+## [Unreleased]
+
+### English
+
+#### Refinements
+
+- The installer window has a new look: a postcard with Applications as its stamp.
+
+### 简体中文
+
+#### 优化改进
+
+- 安装窗口换了新设计：一张明信片，「应用程序」就是那枚邮票。
+
 ## [0.2.0] - 2026-12-22
 
 ### English
