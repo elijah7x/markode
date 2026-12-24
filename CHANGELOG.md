@@ -10,11 +10,19 @@ All notable changes to Markode are documented in this file.
 
 - The installer window has a new look: a postcard with Applications as its stamp.
 
+#### Bug fixes
+
+- In-app updates now prefer GitHub when it responds in time and switch mirrors automatically if a download slows to a crawl.
+
 ### 简体中文
 
 #### 优化改进
 
 - 安装窗口换了新设计：一张明信片，「应用程序」就是那枚邮票。
+
+#### 问题修复
+
+- 应用内更新在 GitHub 可访问时不再被慢速镜像拖慢，下载持续过慢时也会自动切换备用源。
 
 ## [0.2.0] - 2026-12-22
 
